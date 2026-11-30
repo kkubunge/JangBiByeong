@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 장비 케이스 손잡이 -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M43,34 L43,28 C43,25.8 44.8,24 47,24 L61,24 C63.2,24 65,25.8 65,28 L65,34"
+        android:strokeColor="#34D399"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.5" />
+    <!-- 장비 하드케이스 본체 -->
+    <path
+        android:fillColor="#F8FAFC"
+        android:pathData="M28,34 L80,34 C83.3,34 86,36.7 86,40 L86,74 C86,77.3 83.3,80 80,80 L28,80 C24.7,80 22,77.3 22,74 L22,40 C22,36.7 24.7,34 28,34 Z" />
+    <!-- 상단 바 포인트 -->
+    <path
+        android:fillColor="#10B981"
+        android:pathData="M22,45 L86,45 L86,50 L22,50 Z" />
+    <!-- 양쪽 잠금 버클 -->
+    <path
+        android:fillColor="#16212B"
+        android:pathData="M34,42 L41,42 L41,53 L34,53 Z" />
+    <path
+        android:fillColor="#16212B"
+        android:pathData="M67,42 L74,42 L74,53 L67,53 Z" />
+    <!-- 중앙 기어(톱니) 심볼 -->
+    <path
+        android:fillColor="#16212B"
+        android:pathData="M54,56 A8,8 0 1,0 54,72 A8,8 0 1,0 54,56 Z" />
+    <path
+        android:fillColor="#34D399"
+        android:pathData="M54,60.5 A3.5,3.5 0 1,0 54,67.5 A3.5,3.5 0 1,0 54,60.5 Z" />
+</vector>

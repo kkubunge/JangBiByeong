@@ -1,0 +1,654 @@
+package com.kkubunge.jangbibyeong.ui.editor
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.kkubunge.jangbibyeong.model.GearItem
+import com.kkubunge.jangbibyeong.model.GearStatus
+import com.kkubunge.jangbibyeong.model.HobbyCategory
+import com.kkubunge.jangbibyeong.model.PurchaseCondition
+import com.kkubunge.jangbibyeong.model.SpecEntry
+import com.kkubunge.jangbibyeong.ui.components.DateInputField
+import com.kkubunge.jangbibyeong.ui.components.GearPhotoBox
+import com.kkubunge.jangbibyeong.util.DateMoneyUtils
+import com.kkubunge.jangbibyeong.util.PhotoStorage
+import kotlinx.coroutines.launch
+import java.io.File
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun GearEditorDialog(
+    initialGear: GearItem?,
+    categories: List<HobbyCategory>,
+    defaultStatus: GearStatus = GearStatus.ACTIVE,
+    onSave: (GearItem) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var categoryId by remember {
+        mutableStateOf(
+            initialGear?.categoryId
+                ?: categories.firstOrNull()?.id
+                ?: "camping",
+        )
+    }
+    var subCategory by remember { mutableStateOf(initialGear?.subCategory.orEmpty()) }
+    var name by remember { mutableStateOf(initialGear?.name.orEmpty()) }
+    var brand by remember { mutableStateOf(initialGear?.brand.orEmpty()) }
+    var nickname by remember { mutableStateOf(initialGear?.nickname.orEmpty()) }
+    var status by remember { mutableStateOf(initialGear?.status ?: defaultStatus) }
+    var condition by remember { mutableStateOf(initialGear?.purchaseCondition ?: PurchaseCondition.NEW) }
+    var purchaseDate by remember {
+        mutableStateOf(
+            initialGear?.purchaseDate ?: if (defaultStatus == GearStatus.WISHLIST) "" else DateMoneyUtils.todayString(),
+        )
+    }
+    var purchasePriceText by remember {
+        mutableStateOf(
+            initialGear?.purchasePrice?.takeIf { it > 0L }?.toString().orEmpty(),
+        )
+    }
+    var purchaseStore by remember { mutableStateOf(initialGear?.purchaseStore.orEmpty()) }
+    var warrantyEndDate by remember { mutableStateOf(initialGear?.warrantyEndDate.orEmpty()) }
+    var serialNumber by remember { mutableStateOf(initialGear?.serialNumber.orEmpty()) }
+
+    var soldDate by remember { mutableStateOf(initialGear?.soldDate.orEmpty()) }
+    var soldPriceText by remember {
+        mutableStateOf(
+            initialGear?.soldPrice?.takeIf { it > 0L }?.toString().orEmpty(),
+        )
+    }
+    var soldStore by remember { mutableStateOf(initialGear?.soldStore.orEmpty()) }
+
+    var targetPriceText by remember {
+        mutableStateOf(
+            initialGear?.targetPrice?.takeIf { it > 0L }?.toString().orEmpty(),
+        )
+    }
+    var purchaseLink by remember { mutableStateOf(initialGear?.purchaseLink.orEmpty()) }
+
+    var rating by remember { mutableIntStateOf(initialGear?.rating ?: 0) }
+    var manualUsageText by remember {
+        mutableStateOf(
+            initialGear?.manualUsageOffset?.takeIf { it > 0 }?.toString().orEmpty(),
+        )
+    }
+    var memo by remember { mutableStateOf(initialGear?.memo.orEmpty()) }
+
+    val specs = remember {
+        mutableStateListOf<SpecEntry>().apply {
+            addAll(initialGear?.specs.orEmpty())
+        }
+    }
+    var newSpecKey by remember { mutableStateOf("") }
+    var newSpecVal by remember { mutableStateOf("") }
+
+    val photoPaths = remember {
+        mutableStateListOf<String>().apply {
+            addAll(initialGear?.photoPaths.orEmpty())
+        }
+    }
+    var tempCameraFile by remember { mutableStateOf<File?>(null) }
+    var validationError by remember { mutableStateOf<String?>(null) }
+
+    val galleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 8),
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            scope.launch {
+                uris.forEach { uri ->
+                    PhotoStorage.importPhotoFromUri(context, uri)?.let { saved ->
+                        photoPaths.add(saved)
+                    }
+                }
+            }
+        }
+    }
+
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture(),
+    ) { success ->
+        val file = tempCameraFile
+        if (success && file != null && file.exists()) {
+            scope.launch {
+                val uri = androidx.core.content.FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    file,
+                )
+                PhotoStorage.importPhotoFromUri(context, uri)?.let { saved ->
+                    photoPaths.add(saved)
+                }
+                file.delete()
+            }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .imePadding(),
+            ) {
+                // 상단 헤더
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onDismiss) {
+                            Icon(imageVector = Icons.Default.Close, contentDescription = "닫기")
+                        }
+                        Text(
+                            text = if (initialGear == null) "새 장비 등록" else "장비 정보 수정",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            if (name.isBlank()) {
+                                validationError = "장비 이름(모델명)을 입력해 주세요."
+                                return@Button
+                            }
+                            val finalSpecs = specs.toMutableList()
+                            if (newSpecKey.isNotBlank() && newSpecVal.isNotBlank()) {
+                                finalSpecs += SpecEntry(newSpecKey.trim(), newSpecVal.trim())
+                            }
+                            val item = GearItem(
+                                id = initialGear?.id.orEmpty(),
+                                categoryId = categoryId,
+                                subCategory = subCategory.trim(),
+                                name = name.trim(),
+                                brand = brand.trim(),
+                                nickname = nickname.trim(),
+                                status = status,
+                                purchaseCondition = condition,
+                                purchaseDate = purchaseDate.trim(),
+                                purchasePrice = purchasePriceText.filter { it.isDigit() }.toLongOrNull() ?: 0L,
+                                purchaseStore = purchaseStore.trim(),
+                                warrantyEndDate = warrantyEndDate.trim(),
+                                serialNumber = serialNumber.trim(),
+                                soldDate = if (status == GearStatus.SOLD) {
+                                    soldDate.trim().ifBlank { DateMoneyUtils.todayString() }
+                                } else {
+                                    soldDate.trim()
+                                },
+                                soldPrice = soldPriceText.filter { it.isDigit() }.toLongOrNull() ?: 0L,
+                                soldStore = soldStore.trim(),
+                                targetPrice = targetPriceText.filter { it.isDigit() }.toLongOrNull() ?: 0L,
+                                purchaseLink = purchaseLink.trim(),
+                                rating = rating,
+                                specs = finalSpecs,
+                                memo = memo.trim(),
+                                photoPaths = photoPaths.toList(),
+                                manualUsageOffset = manualUsageText.filter { it.isDigit() }.toIntOrNull() ?: 0,
+                                createdAt = initialGear?.createdAt ?: 0L,
+                            )
+                            onSave(item)
+                        },
+                    ) {
+                        Text("저장")
+                    }
+                }
+
+                HorizontalDivider()
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    if (validationError != null) {
+                        Text(
+                            text = validationError!!,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+
+                    // 사진 영역
+                    Text(
+                        text = "장비 사진",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                galleryLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                )
+                            },
+                        ) {
+                            Icon(imageVector = Icons.Default.PhotoLibrary, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("앨범 선택")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val (file, uri) = PhotoStorage.createTempCameraUri(context)
+                                tempCameraFile = file
+                                cameraLauncher.launch(uri)
+                            },
+                        ) {
+                            Icon(imageVector = Icons.Default.PhotoCamera, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("직접 촬영")
+                        }
+                    }
+
+                    if (photoPaths.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            photoPaths.forEachIndexed { idx, path ->
+                                Box(modifier = Modifier.size(92.dp)) {
+                                    GearPhotoBox(
+                                        photoPath = path,
+                                        fallbackEmoji = "📷",
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                    IconButton(
+                                        onClick = { photoPaths.removeAt(idx) },
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(4.dp)
+                                            .size(24.dp)
+                                            .background(Color.Black.copy(alpha = 0.65f), CircleShape),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = "사진 삭제",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 취미 카테고리
+                    Text(
+                        text = "취미 카테고리",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        categories.forEach { cat ->
+                            FilterChip(
+                                selected = categoryId == cat.id,
+                                onClick = { categoryId = cat.id },
+                                label = { Text("${cat.emoji} ${cat.name}") },
+                            )
+                        }
+                    }
+
+                    // 상태 선택
+                    Text(
+                        text = "현재 보유 상태",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        GearStatus.entries.forEach { item ->
+                            FilterChip(
+                                selected = status == item,
+                                onClick = { status = item },
+                                label = { Text(item.label) },
+                            )
+                        }
+                    }
+
+                    // 기본 정보
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = {
+                            name = it
+                            validationError = null
+                        },
+                        label = { Text("장비 모델명 *") },
+                        placeholder = { Text("예: 알락 2, FE 24-70mm GM II") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = brand,
+                            onValueChange = { brand = it },
+                            label = { Text("브랜드/제조사") },
+                            placeholder = { Text("예: 힐레베르그, Sony") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = subCategory,
+                            onValueChange = { subCategory = it },
+                            label = { Text("세부 품목") },
+                            placeholder = { Text("예: 텐트, 줌렌즈") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = nickname,
+                        onValueChange = { nickname = it },
+                        label = { Text("애칭 (선택)") },
+                        placeholder = { Text("예: 동계 주력기, 금계륵2") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    HorizontalDivider()
+
+                    if (status == GearStatus.WISHLIST) {
+                        Text(
+                            text = "위시리스트 목표 정보",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        OutlinedTextField(
+                            value = targetPriceText,
+                            onValueChange = { targetPriceText = it.filter(Char::isDigit) },
+                            label = { Text("목표 예산 (원)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = purchaseLink,
+                            onValueChange = { purchaseLink = it },
+                            label = { Text("구매 링크 / 참고 URL") },
+                            placeholder = { Text("https://...") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        Text(
+                            text = "영입 · 보증 정보",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            PurchaseCondition.entries.forEach { cond ->
+                                FilterChip(
+                                    selected = condition == cond,
+                                    onClick = { condition = cond },
+                                    label = { Text(cond.label) },
+                                )
+                            }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            DateInputField(
+                                label = "영입일",
+                                value = purchaseDate,
+                                onValueChange = { purchaseDate = it },
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedTextField(
+                                value = purchasePriceText,
+                                onValueChange = { purchasePriceText = it.filter(Char::isDigit) },
+                                label = { Text("구매 금액 (원)") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(
+                                value = purchaseStore,
+                                onValueChange = { purchaseStore = it },
+                                label = { Text("구매처") },
+                                placeholder = { Text("공식몰, 당근 등") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                            DateInputField(
+                                label = "보증 만료일 (선택)",
+                                value = warrantyEndDate,
+                                onValueChange = { warrantyEndDate = it },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(
+                                value = serialNumber,
+                                onValueChange = { serialNumber = it },
+                                label = { Text("시리얼 넘버 (선택)") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedTextField(
+                                value = manualUsageText,
+                                onValueChange = { manualUsageText = it.filter(Char::isDigit) },
+                                label = { Text("기존 누적 사용횟수") },
+                                placeholder = { Text("0") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+
+                    if (status == GearStatus.SOLD) {
+                        HorizontalDivider()
+                        Text(
+                            text = "방출 · 매각 정보",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            DateInputField(
+                                label = "방출일",
+                                value = soldDate,
+                                onValueChange = { soldDate = it },
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedTextField(
+                                value = soldPriceText,
+                                onValueChange = { soldPriceText = it.filter(Char::isDigit) },
+                                label = { Text("방출 회수 금액 (원)") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        OutlinedTextField(
+                            value = soldStore,
+                            onValueChange = { soldStore = it },
+                            label = { Text("거래처 (당근, 번개장터, 지인 등)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+
+                    HorizontalDivider()
+
+                    // 스펙 항목
+                    Text(
+                        text = "상세 스펙 (무게 · 사이즈 · 규격 등)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    specs.forEachIndexed { idx, spec ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "• ${spec.key}: ${spec.value}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f),
+                            )
+                            IconButton(onClick = { specs.removeAt(idx) }) {
+                                Icon(
+                                    imageVector = Icons.Default.Delete,
+                                    contentDescription = "스펙 삭제",
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = newSpecKey,
+                            onValueChange = { newSpecKey = it },
+                            label = { Text("항목명") },
+                            placeholder = { Text("예: 무게") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = newSpecVal,
+                            onValueChange = { newSpecVal = it },
+                            label = { Text("스펙 값") },
+                            placeholder = { Text("예: 1.2kg") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(
+                            onClick = {
+                                if (newSpecKey.isNotBlank() && newSpecVal.isNotBlank()) {
+                                    specs += SpecEntry(newSpecKey.trim(), newSpecVal.trim())
+                                    newSpecKey = ""
+                                    newSpecVal = ""
+                                }
+                            },
+                        ) {
+                            Icon(imageVector = Icons.Default.Add, contentDescription = "스펙 추가")
+                        }
+                    }
+
+                    // 만족도 & 메모
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "만족도:",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        (1..5).forEach { star ->
+                            Icon(
+                                imageVector = if (star <= rating) Icons.Default.Star else Icons.Default.StarBorder,
+                                contentDescription = "${star}점",
+                                tint = if (star <= rating) Color(0xFFF59E0B) else MaterialTheme.colorScheme.outline,
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clickable { rating = if (rating == star) 0 else star },
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = memo,
+                        onValueChange = { memo = it },
+                        label = { Text("장비 메모 / 총평") },
+                        placeholder = { Text("장단점, 세팅 팁, 구매 배경 등을 자유롭게 기록하세요.") },
+                        minLines = 3,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    Spacer(modifier = Modifier.height(32.dp))
+                }
+            }
+        }
+    }
+}

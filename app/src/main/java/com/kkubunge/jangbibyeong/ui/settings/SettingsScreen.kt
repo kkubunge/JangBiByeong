@@ -1,0 +1,589 @@
+package com.kkubunge.jangbibyeong.ui.settings
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.kkubunge.jangbibyeong.BuildConfig
+import com.kkubunge.jangbibyeong.model.AppSettings
+import com.kkubunge.jangbibyeong.model.HobbyCategory
+import com.kkubunge.jangbibyeong.model.ThemeMode
+import com.kkubunge.jangbibyeong.update.RemoteVersionInfo
+import com.kkubunge.jangbibyeong.update.UpdateUiState
+import com.kkubunge.jangbibyeong.util.DateMoneyUtils
+import kotlinx.coroutines.launch
+import java.io.InputStream
+import java.io.OutputStream
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SettingsScreen(
+    settings: AppSettings,
+    categories: List<HobbyCategory>,
+    updateState: UpdateUiState,
+    onCheckUpdate: () -> Unit,
+    onStartUpdate: (RemoteVersionInfo) -> Unit,
+    onRetryInstall: (RemoteVersionInfo, String) -> Unit,
+    onOpenPermissionSettings: () -> Unit,
+    onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
+    onAddCategory: (name: String, emoji: String) -> Unit,
+    onDeleteCategory: (String) -> Unit,
+    onExportBackup: suspend (OutputStream) -> Result<Int>,
+    onImportBackup: suspend (InputStream) -> Result<Int>,
+    onLoadSampleData: () -> Unit,
+    onClearAllData: () -> Unit,
+    onShowMessage: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var newCategoryEmoji by remember { mutableStateOf("🏕️") }
+    var newCategoryName by remember { mutableStateOf("") }
+    var showResetConfirm by remember { mutableStateOf(false) }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip"),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val out = context.contentResolver.openOutputStream(uri)
+                if (out != null) {
+                    onExportBackup(out).fold(
+                        onSuccess = { count ->
+                            onShowMessage("장비 ${count}점과 사진 백업 파일을 저장했습니다.")
+                        },
+                        onFailure = { err ->
+                            onShowMessage("백업 저장 실패: ${err.message}")
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val input = context.contentResolver.openInputStream(uri)
+                if (input != null) {
+                    onImportBackup(input).fold(
+                        onSuccess = { count ->
+                            onShowMessage("백업 파일에서 장비 ${count}점의 데이터를 복원했습니다.")
+                        },
+                        onFailure = { err ->
+                            onShowMessage("백업 복원 실패: ${err.message}")
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        item {
+            Text(
+                text = "설정 · 인앱 업데이트",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.ExtraBold,
+            )
+        }
+
+        // 인앱 업데이트 센터 카드
+        item {
+            ElevatedCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SystemUpdate,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "원터치 인앱 업데이트",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "현재 설치 버전: v${BuildConfig.VERSION_NAME} (빌드 #${BuildConfig.VERSION_CODE} · ${BuildConfig.BUILD_ID})",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "GitHub에서 새 빌드가 완료되면 브라우저에서 다시 내려받을 필요 없이 여기서 바로 업데이트할 수 있습니다. 고정 서명 키를 사용하므로 기존에 저장한 모든 장비 이력이 그대로 유지됩니다.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    when (updateState) {
+                        is UpdateUiState.Idle -> {
+                            Button(
+                                onClick = onCheckUpdate,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Icon(imageVector = Icons.Default.Refresh, contentDescription = null)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("최신 업데이트 확인")
+                            }
+                        }
+
+                        is UpdateUiState.Checking -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                                Text("GitHub 최신 릴리스 확인 중...")
+                            }
+                        }
+
+                        is UpdateUiState.UpToDate -> {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.CheckCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                                Text(
+                                    text = "이미 최신 버전이 설치되어 있습니다. (${DateMoneyUtils.formatTimestamp(updateState.checkedAtMillis)} 확인)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = onCheckUpdate,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("다시 확인")
+                            }
+                        }
+
+                        is UpdateUiState.UpdateAvailable -> {
+                            OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = "새 버전 발견: v${updateState.info.versionName} (빌드 #${updateState.info.versionCode})",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                    if (updateState.info.publishedAt.isNotBlank()) {
+                                        Text(
+                                            text = "빌드 시각: ${updateState.info.publishedAt}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    if (updateState.info.releaseNotes.isNotBlank()) {
+                                        Text(
+                                            text = updateState.info.releaseNotes,
+                                            style = MaterialTheme.typography.bodySmall,
+                                        )
+                                    }
+                                }
+                            }
+                            Button(
+                                onClick = { onStartUpdate(updateState.info) },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    if (updateState.info.apkSizeBytes > 0L) {
+                                        "다운로드 및 바로 업데이트 (${DateMoneyUtils.formatBytes(updateState.info.apkSizeBytes)})"
+                                    } else {
+                                        "다운로드 및 바로 업데이트"
+                                    },
+                                )
+                            }
+                        }
+
+                        is UpdateUiState.Downloading -> {
+                            val pct = (updateState.progressFraction * 100).toInt()
+                            Text(
+                                text = "APK 다운로드 중... ($pct%)",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            LinearProgressIndicator(
+                                progress = { updateState.progressFraction },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Text(
+                                text = "${DateMoneyUtils.formatBytes(updateState.downloadedBytes)} / ${DateMoneyUtils.formatBytes(updateState.totalBytes)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+
+                        is UpdateUiState.NeedsInstallPermission -> {
+                            Text(
+                                text = "다운로드가 완료되었습니다. '출처를 알 수 없는 앱 설치' 권한을 허용한 뒤 아래 설치 버튼을 눌러주세요.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.tertiary,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = onOpenPermissionSettings,
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("권한 설정 열기")
+                                }
+                                Button(
+                                    onClick = {
+                                        onRetryInstall(updateState.info, updateState.downloadedApkPath)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("설치 실행")
+                                }
+                            }
+                        }
+
+                        is UpdateUiState.ReadyToInstall -> {
+                            Button(
+                                onClick = {
+                                    onRetryInstall(updateState.info, updateState.downloadedApkPath)
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("내려받은 v${updateState.info.versionName} 설치 창 열기")
+                            }
+                        }
+
+                        is UpdateUiState.Error -> {
+                            Text(
+                                text = updateState.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                            OutlinedButton(
+                                onClick = onCheckUpdate,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("다시 시도")
+                            }
+                        }
+                    }
+
+                    HorizontalDivider()
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "앱 시작 시 새 업데이트 자동 확인",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = "새 빌드가 올라오면 장비함 상단에 원터치 업데이트 배너를 띄웁니다.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = settings.autoCheckUpdateOnLaunch,
+                            onCheckedChange = { checked ->
+                                onUpdateSettings { it.copy(autoCheckUpdateOnLaunch = checked) }
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        // 화면 테마 설정
+        item {
+            OutlinedCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "🎨 화면 테마",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ThemeMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = settings.themeMode == mode,
+                                onClick = { onUpdateSettings { it.copy(themeMode = mode) } },
+                                label = { Text(mode.label) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 데이터 백업 및 복원
+        item {
+            OutlinedCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "💾 장비 데이터 & 사진 통합 백업",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "모든 장비 정보, 이력 타임라인, 첨부된 원본 사진들을 하나의 ZIP 파일로 내보내거나 복원할 수 있습니다.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = {
+                                exportLauncher.launch("장비병_백업_${DateMoneyUtils.todayString()}.zip")
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(imageVector = Icons.Default.Upload, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("백업 내보내기")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                importLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(imageVector = Icons.Default.Download, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("백업 불러오기")
+                        }
+                    }
+                }
+            }
+        }
+
+        // 취미 카테고리 커스텀 관리
+        item {
+            OutlinedCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "🏷️ 취미 카테고리 관리",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = newCategoryEmoji,
+                            onValueChange = { newCategoryEmoji = it },
+                            label = { Text("이모지") },
+                            singleLine = true,
+                            modifier = Modifier.width(84.dp),
+                        )
+                        OutlinedTextField(
+                            value = newCategoryName,
+                            onValueChange = { newCategoryName = it },
+                            label = { Text("새 취미 이름") },
+                            placeholder = { Text("예: 프라모델, 드론") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(
+                            onClick = {
+                                if (newCategoryName.isNotBlank()) {
+                                    onAddCategory(newCategoryName, newCategoryEmoji)
+                                    newCategoryName = ""
+                                }
+                            },
+                        ) {
+                            Icon(imageVector = Icons.Default.Add, contentDescription = "취미 추가")
+                        }
+                    }
+
+                    categories.forEach { cat ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "${cat.emoji} ${cat.name}",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            if (cat.id != "etc") {
+                                IconButton(
+                                    onClick = { onDeleteCategory(cat.id) },
+                                    modifier = Modifier.size(28.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Delete,
+                                        contentDescription = "삭제",
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 샘플 데이터 & 초기화
+        item {
+            OutlinedCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "🧪 데이터 도구",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                onLoadSampleData()
+                                onShowMessage("샘플 장비와 이력 데이터를 추가했습니다.")
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("샘플 데이터 추가")
+                        }
+                        OutlinedButton(
+                            onClick = { showResetConfirm = true },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("전체 초기화", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+        }
+
+        item { Spacer(modifier = Modifier.height(64.dp)) }
+    }
+
+    if (showResetConfirm) {
+        AlertDialog(
+            onDismissRequest = { showResetConfirm = false },
+            title = { Text("모든 데이터를 초기화할까요?") },
+            text = { Text("등록된 모든 장비와 이력, 사진이 삭제됩니다. 필요하다면 먼저 백업 내보내기를 진행해 주세요.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showResetConfirm = false
+                        onClearAllData()
+                        onShowMessage("모든 데이터가 초기화되었습니다.")
+                    },
+                ) {
+                    Text("초기화 실행")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetConfirm = false }) {
+                    Text("취소")
+                }
+            },
+        )
+    }
+}
