@@ -150,6 +150,7 @@ class GearAnalyticsTest {
             {
               "officialName": "체어제로 (Chair Zero)",
               "brand": "헬리녹스 (Helinox)",
+              "brandCountry": "🇰🇷 대한민국",
               "categoryId": "camping",
               "subCategory": "초경량 백패킹 체어",
               "estimatedPriceWon": 159000,
@@ -171,9 +172,12 @@ class GearAnalyticsTest {
         assertNotNull(parsed)
         assertEquals("체어제로 (Chair Zero)", parsed!!.officialName)
         assertEquals("헬리녹스 (Helinox)", parsed.brand)
+        assertEquals("🇰🇷 대한민국", parsed.brandCountry)
         assertEquals("camping", parsed.categoryId)
         assertEquals(159_000L, parsed.estimatedPriceWon)
-        assertEquals(3, parsed.specs.size)
-        assertEquals("무게", parsed.specs[0].key)
+        assertEquals(4, parsed.specs.size)
+        assertEquals("브랜드 국가", parsed.specs[0].key)
+        assertEquals("🇰🇷 대한민국", parsed.specs[0].value)
+        assertEquals("무게", parsed.specs[1].key)
     }
 }

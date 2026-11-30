@@ -23,6 +23,7 @@ import java.util.concurrent.TimeUnit
 data class AiGearSpecResult(
     val officialName: String,
     val brand: String,
+    val brandCountry: String,
     val categoryId: String,
     val subCategory: String,
     val estimatedPriceWon: Long,
@@ -60,8 +61,8 @@ class GearSpecSearchService {
             val fullTarget = if (brandHint.isNotBlank()) "${brandHint.trim()} $cleanQuery" else cleanQuery
 
             val prompt = """
-                너는 취미 장비(캠핑, 백패킹, 카메라, 렌즈, 자전거, 오디오, 커피 머신/그라인더, 키보드, 낚시, 등산, 골프, 악기 등)의 정확한 제원(스펙)과 출시 정보를 찾아주는 전문 데이터베이스 도우미야.
-                사용자가 입력한 장비 이름을 인터넷 검색으로 확인해서 정확한 공식 스펙을 한국어로 정리해줘.
+                너는 취미 장비(캠핑, 백패킹, 카메라, 렌즈, 자전거, 오디오, 커피 머신/그라인더, 키보드, 낚시, 등산, 골프, 악기 등)의 정확한 제원(스펙)과 브랜드 국적, 출시 정보를 찾아주는 전문 데이터베이스 도우미야.
+                사용자가 입력한 장비 이름을 인터넷 검색으로 확인해서 정확한 공식 스펙과 해당 브랜드의 나라(국적)를 한국어로 정리해줘.
 
                 검색 대상 장비: "$fullTarget"
                 선택 가능한 categoryId 목록: [$categoryGuide]
@@ -71,17 +72,19 @@ class GearSpecSearchService {
                 {
                   "officialName": "공식 모델명 (브랜드 제외, 예: 알락 2 (Allak 2), FE 24-70mm F2.8 GM II)",
                   "brand": "브랜드/제조사명 (예: 힐레베르그, Sony, 시마노)",
+                  "brandCountry": "국기 이모지 + 브랜드 본사/기원 국가명 (예: 🇸🇪 스웨덴, 🇯🇵 일본, 🇰🇷 대한민국, 🇺🇸 미국, 🇬🇧 영국, 🇩🇪 독일)",
                   "categoryId": "위 목록 중 가장 알맞은 categoryId 문자열 1개",
                   "subCategory": "세부 품목 분류 (예: 백패킹 텐트, 표준 줌렌즈, 전동 그라인더, 로드바이크)",
                   "estimatedPriceWon": 1500000,
                   "specs": [
+                    {"key": "브랜드 국가", "value": "🇸🇪 스웨덴"},
                     {"key": "무게", "value": "3.3kg (패킹 기준)"},
                     {"key": "크기/규격", "value": "225 x 130 x 105cm"},
                     {"key": "소재/재질", "value": "Kerlon 1200"}
                   ],
                   "summary": "이 장비의 핵심 특징과 포지션을 1~2문장으로 요약"
                 }
-                2. specs 배열에는 해당 장비 품목에서 가장 중요한 실제 스펙(무게, 크기/치수, 재질/소재, 용량, 마운트/규격, 출력/배터리 등)을 5~8개 항목으로 구체적인 수치와 단위를 포함해 작성해줘.
+                2. specs 배열의 첫 번째 항목에는 반드시 {"key": "브랜드 국가", "value": "국기이모지 국가명"}을 포함하고, 이어서 해당 장비 품목에서 가장 중요한 실제 스펙(무게, 크기/치수, 재질/소재, 용량, 마운트/규격, 출력/배터리 등)을 총 5~9개 항목으로 구체적인 수치와 단위를 포함해 작성해줘.
                 3. estimatedPriceWon은 한국 원화(KRW) 기준 신품 출시가 또는 대표 시세를 정수(숫자)로 적고, 알 수 없으면 0으로 적어줘.
             """.trimIndent()
 
@@ -194,6 +197,17 @@ class GearSpecSearchService {
     }
 
     companion object {
+        const val SPEC_KEY_BRAND_COUNTRY = "브랜드 국가"
+
+        fun findBrandCountry(specs: List<SpecEntry>): String? {
+            return specs.firstOrNull {
+                it.key == SPEC_KEY_BRAND_COUNTRY ||
+                    it.key.contains("브랜드 국가") ||
+                    it.key.contains("브랜드 국적") ||
+                    it.key.contains("제조국")
+            }?.value?.takeIf { it.isNotBlank() }
+        }
+
         internal fun resolveEndpoints(apiKey: String): List<String> {
             val cleanKey = apiKey.trim()
             if (cleanKey.isEmpty()) return emptyList()
@@ -224,6 +238,7 @@ class GearSpecSearchService {
                 val officialName = obj["officialName"]?.jsonPrimitive?.content?.trim()
                     .takeUnless { it.isNullOrBlank() } ?: fallbackName
                 val brand = obj["brand"]?.jsonPrimitive?.content?.trim().orEmpty()
+                val rawBrandCountry = obj["brandCountry"]?.jsonPrimitive?.content?.trim().orEmpty()
                 val rawCatId = obj["categoryId"]?.jsonPrimitive?.content?.trim().orEmpty()
                 val validCatId = categories.firstOrNull { it.id.equals(rawCatId, ignoreCase = true) }?.id
                     ?: categories.firstOrNull()?.id
@@ -233,25 +248,38 @@ class GearSpecSearchService {
                 val priceRaw = obj["estimatedPriceWon"]?.jsonPrimitive?.content?.trim().orEmpty()
                 val estimatedPriceWon = priceRaw.filter { it.isDigit() }.toLongOrNull() ?: 0L
 
-                val specs = obj["specs"]?.jsonArray?.mapNotNull { el ->
+                val parsedSpecs = obj["specs"]?.jsonArray?.mapNotNull { el ->
                     val sObj = el as? JsonObject ?: return@mapNotNull null
                     val k = sObj["key"]?.jsonPrimitive?.content?.trim().orEmpty()
                     val v = sObj["value"]?.jsonPrimitive?.content?.trim().orEmpty()
                     if (k.isNotBlank() && v.isNotBlank()) SpecEntry(k, v) else null
-                }.orEmpty()
+                }.orEmpty().toMutableList()
+
+                // brandCountry 필드가 있으면 스펙의 첫 번째 항목("브랜드 국가")으로 반드시 포함시킨다.
+                val countryFromSpecs = findBrandCountry(parsedSpecs)
+                val resolvedCountry = rawBrandCountry.ifBlank { countryFromSpecs.orEmpty() }
+                if (resolvedCountry.isNotBlank()) {
+                    parsedSpecs.removeAll {
+                        it.key == SPEC_KEY_BRAND_COUNTRY ||
+                            it.key.contains("브랜드 국가") ||
+                            it.key.contains("브랜드 국적")
+                    }
+                    parsedSpecs.add(0, SpecEntry(SPEC_KEY_BRAND_COUNTRY, resolvedCountry))
+                }
 
                 val summary = obj["summary"]?.jsonPrimitive?.content?.trim().orEmpty()
 
-                if (specs.isEmpty() && brand.isBlank() && subCategory.isBlank()) {
+                if (parsedSpecs.isEmpty() && brand.isBlank() && subCategory.isBlank()) {
                     null
                 } else {
                     AiGearSpecResult(
                         officialName = officialName,
                         brand = brand,
+                        brandCountry = resolvedCountry,
                         categoryId = validCatId,
                         subCategory = subCategory,
                         estimatedPriceWon = estimatedPriceWon,
-                        specs = specs,
+                        specs = parsedSpecs,
                         summary = summary,
                     )
                 }

@@ -45,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.kkubunge.jangbibyeong.ai.GearSpecSearchService
 import com.kkubunge.jangbibyeong.domain.GearAnalytics
 import com.kkubunge.jangbibyeong.model.GearHistoryEvent
 import com.kkubunge.jangbibyeong.model.GearItem
@@ -395,8 +396,13 @@ fun VaultScreen(
                                 )
                             }
 
+                            val brandCountry = GearSpecSearchService.findBrandCountry(gear.specs)
+                            val brandPrefix = listOfNotNull(
+                                gear.brand.takeIf { it.isNotBlank() },
+                                brandCountry,
+                            ).joinToString(" · ")
                             Text(
-                                text = if (gear.brand.isNotBlank()) "[${gear.brand}] ${gear.name}" else gear.name,
+                                text = if (brandPrefix.isNotBlank()) "[$brandPrefix] ${gear.name}" else gear.name,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,

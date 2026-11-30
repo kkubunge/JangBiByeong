@@ -208,12 +208,14 @@ fun GearEditorDialog(
                             purchasePriceText = info.estimatedPriceWon.toString()
                         }
                     }
-                    info.specs.forEach { incoming ->
+                    info.specs.forEachIndexed { idx, incoming ->
                         val existingIdx = specs.indexOfFirst {
                             it.key.equals(incoming.key, ignoreCase = true)
                         }
                         if (existingIdx >= 0) {
                             specs[existingIdx] = incoming
+                        } else if (incoming.key == GearSpecSearchService.SPEC_KEY_BRAND_COUNTRY || idx == 0) {
+                            specs.add(0, incoming)
                         } else {
                             specs.add(incoming)
                         }
@@ -223,7 +225,10 @@ fun GearEditorDialog(
                     }
                     aiIsError = false
                     aiFeedbackMessage = buildString {
-                        append("✅ '${ listOf(info.brand, info.officialName).filter { it.isNotBlank() }.joinToString(" ") }' ")
+                        val brandLabel = listOf(info.brand, info.brandCountry.takeIf { it.isNotBlank() }?.let { "($it)" })
+                            .filterNotNull()
+                            .joinToString(" ")
+                        append("✅ '${ listOf(brandLabel, info.officialName).filter { it.isNotBlank() }.joinToString(" ") }' ")
                         append("기본 스펙 ${info.specs.size}개 항목을 자동으로 채웠습니다.")
                         if (info.estimatedPriceWon > 0L) {
                             append(" (참고 시세: ${DateMoneyUtils.formatWon(info.estimatedPriceWon)})")

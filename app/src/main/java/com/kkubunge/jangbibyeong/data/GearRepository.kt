@@ -465,6 +465,7 @@ class GearRepository(private val appContext: Context) {
             serialNumber = "HB-ALK2-90841",
             rating = 5,
             specs = listOf(
+                SpecEntry("브랜드 국가", "🇸🇪 스웨덴"),
                 SpecEntry("색상", "샌드 (Sand)"),
                 SpecEntry("패킹 무게", "3.3kg"),
                 SpecEntry("수용 인원", "2인용"),
@@ -490,6 +491,7 @@ class GearRepository(private val appContext: Context) {
             serialNumber = "SN-4481920",
             rating = 5,
             specs = listOf(
+                SpecEntry("브랜드 국가", "🇯🇵 일본"),
                 SpecEntry("마운트", "Sony E-Mount"),
                 SpecEntry("무게", "695g"),
                 SpecEntry("필터 구경", "82mm"),
@@ -516,6 +518,7 @@ class GearRepository(private val appContext: Context) {
             soldStore = "당근마켓 직거래",
             rating = 4,
             specs = listOf(
+                SpecEntry("브랜드 국가", "🇬🇧 영국"),
                 SpecEntry("버 규격", "63mm 코니컬 버"),
                 SpecEntry("색상", "퓨어 화이트"),
             ),
@@ -535,6 +538,7 @@ class GearRepository(private val appContext: Context) {
             targetPrice = 420_000L,
             purchaseLink = "https://modedesigns.com",
             specs = listOf(
+                SpecEntry("브랜드 국가", "🇺🇸 미국"),
                 SpecEntry("배열", "65% 유선"),
                 SpecEntry("하우징", "폴리카보네이트 / 월넛 포인트"),
             ),

@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.kkubunge.jangbibyeong.ai.GearSpecSearchService
 import com.kkubunge.jangbibyeong.domain.GearAnalytics
 import com.kkubunge.jangbibyeong.model.GearHistoryEvent
 import com.kkubunge.jangbibyeong.model.GearItem
@@ -242,9 +243,15 @@ fun GearDetailOverlay(
                             }
                         }
 
-                        if (gear.brand.isNotBlank()) {
+                        val brandCountry = remember(gear.specs) {
+                            GearSpecSearchService.findBrandCountry(gear.specs)
+                        }
+                        if (gear.brand.isNotBlank() || !brandCountry.isNullOrBlank()) {
                             Text(
-                                text = gear.brand,
+                                text = listOfNotNull(
+                                    gear.brand.takeIf { it.isNotBlank() },
+                                    brandCountry,
+                                ).joinToString(" · "),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.Bold,
