@@ -3,15 +3,19 @@ package com.kkubunge.jangbibyeong.ui.detail
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -46,6 +50,7 @@ import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -54,10 +59,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.kkubunge.jangbibyeong.ai.GearSpecSearchService
 import com.kkubunge.jangbibyeong.domain.GearAnalytics
 import com.kkubunge.jangbibyeong.model.GearHistoryEvent
@@ -436,14 +443,22 @@ fun GearDetailOverlay(
                     }
                 }
 
-                // 상세 스펙 & 기본 정보 카드
+                // 상세 스펙 & 기본 정보 카드 (깔끔한 2열 테이블)
                 if (
                     gear.specs.isNotEmpty() ||
+                    gear.purchaseDate.isNotBlank() ||
                     gear.purchaseStore.isNotBlank() ||
                     gear.serialNumber.isNotBlank() ||
                     (gear.memo.isNotBlank() && gear.status != GearStatus.WISHLIST)
                 ) {
                     item {
+                        val purchaseRows = buildList {
+                            if (gear.purchaseDate.isNotBlank()) add("영입일" to gear.purchaseDate)
+                            if (gear.purchaseStore.isNotBlank()) add("구매처" to gear.purchaseStore)
+                            if (gear.serialNumber.isNotBlank()) add("시리얼 번호" to gear.serialNumber)
+                        }
+                        val specRows = gear.specs.map { it.key to formatSpecValueForTable(it.value) }
+
                         OutlinedCard(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -454,31 +469,43 @@ fun GearDetailOverlay(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 Text(
                                     text = "📋 제원 · 구매 상세",
-                                    style = MaterialTheme.typography.titleSmall,
+                                    style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                 )
-                                if (gear.purchaseDate.isNotBlank()) {
-                                    MetricRow("영입일", gear.purchaseDate)
+
+                                if (purchaseRows.isNotEmpty()) {
+                                    SpecTable(rows = purchaseRows)
                                 }
-                                if (gear.purchaseStore.isNotBlank()) {
-                                    MetricRow("구매처", gear.purchaseStore)
+
+                                if (specRows.isNotEmpty()) {
+                                    if (purchaseRows.isNotEmpty()) {
+                                        Text(
+                                            text = "제품 제원",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                    SpecTable(rows = specRows)
                                 }
-                                if (gear.serialNumber.isNotBlank()) {
-                                    MetricRow("시리얼 번호", gear.serialNumber)
-                                }
-                                gear.specs.forEach { spec ->
-                                    MetricRow(spec.key, spec.value)
-                                }
+
                                 if (gear.memo.isNotBlank()) {
-                                    HorizontalDivider()
-                                    Text(
-                                        text = gear.memo,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                    )
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text(
+                                            text = gear.memo,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            lineHeight = 20.sp,
+                                            modifier = Modifier.padding(12.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -720,6 +747,79 @@ fun GearDetailOverlay(
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun SpecTable(
+    rows: List<Pair<String, String>>,
+) {
+    val shape = RoundedCornerShape(12.dp)
+    val borderColor = MaterialTheme.colorScheme.outlineVariant
+    val headerBg = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .border(BorderStroke(1.dp, borderColor), shape),
+    ) {
+        rows.forEachIndexed { index, (label, value) ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(0.32f)
+                        .fillMaxHeight()
+                        .background(headerBg)
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                VerticalDivider(
+                    thickness = 1.dp,
+                    color = borderColor,
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(0.68f)
+                        .fillMaxHeight()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Text(
+                        text = value,
+                        style = MaterialTheme.typography.bodySmall,
+                        lineHeight = 19.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+            if (index < rows.lastIndex) {
+                HorizontalDivider(thickness = 1.dp, color = borderColor)
+            }
+        }
+    }
+}
+
+private fun formatSpecValueForTable(raw: String): String {
+    val trimmed = raw.trim()
+    return if (trimmed.contains(" / ")) {
+        trimmed.split(" / ")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .joinToString("\n")
+    } else {
+        trimmed
     }
 }
 
