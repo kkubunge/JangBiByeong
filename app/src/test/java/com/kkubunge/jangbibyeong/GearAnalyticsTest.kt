@@ -1,5 +1,6 @@
 package com.kkubunge.jangbibyeong
 
+import com.kkubunge.jangbibyeong.ai.AiDebugLogger
 import com.kkubunge.jangbibyeong.ai.GearSpecSearchService
 import com.kkubunge.jangbibyeong.domain.GearAnalytics
 import com.kkubunge.jangbibyeong.model.GearHistoryEvent
@@ -190,9 +191,19 @@ class GearAnalyticsTest {
             useGoogleSearch = true,
         )
 
-        assertTrue(body.contains("\"inline_data\""))
-        assertTrue(body.contains("\"image/jpeg\""))
+        assertTrue(body.contains("\"inlineData\""))
+        assertTrue(body.contains("\"mimeType\":\"image/jpeg\""))
         assertTrue(body.contains("DUMMY_BASE64_IMAGE_DATA"))
         assertTrue(body.contains("\"google_search\""))
+    }
+
+    @Test
+    fun aiDebugLogger_sanitizesAndMasksApiKeyProperly() {
+        val dirtyKey = "  GEMINI_API_KEY=\"AIzaSyDummyKey1234567890\" \n "
+        val clean = AiDebugLogger.sanitizeApiKey(dirtyKey)
+        assertEquals("AIzaSyDummyKey1234567890", clean)
+
+        val masked = AiDebugLogger.maskApiKey(dirtyKey)
+        assertTrue(masked.startsWith("AIzaSy...7890"))
     }
 }

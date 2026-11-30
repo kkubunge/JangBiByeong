@@ -42,6 +42,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,9 +56,13 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.kkubunge.jangbibyeong.BuildConfig
+import com.kkubunge.jangbibyeong.ai.AiDebugLogger
+import com.kkubunge.jangbibyeong.ai.GearSpecSearchService
 import com.kkubunge.jangbibyeong.model.AppSettings
 import com.kkubunge.jangbibyeong.model.HobbyCategory
 import com.kkubunge.jangbibyeong.model.ThemeMode
+import com.kkubunge.jangbibyeong.ui.components.AiDebugLogDialog
+import com.kkubunge.jangbibyeong.ui.components.copyTextToClipboard
 import com.kkubunge.jangbibyeong.update.RemoteVersionInfo
 import com.kkubunge.jangbibyeong.update.UpdateUiState
 import com.kkubunge.jangbibyeong.util.DateMoneyUtils
@@ -91,6 +96,12 @@ fun SettingsScreen(
     var newCategoryName by remember { mutableStateOf("") }
     var showResetConfirm by remember { mutableStateOf(false) }
     var showApiKey by remember { mutableStateOf(false) }
+    var showAiDebugLogDialog by remember { mutableStateOf(false) }
+    var isTestingApiKey by remember { mutableStateOf(false) }
+    var apiTestResultMessage by remember { mutableStateOf<String?>(null) }
+    var apiTestIsError by remember { mutableStateOf(false) }
+    val aiLogs by AiDebugLogger.logs.collectAsState()
+    val aiService = remember { GearSpecSearchService() }
 
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/zip"),
@@ -396,7 +407,7 @@ fun SettingsScreen(
                     OutlinedTextField(
                         value = settings.geminiApiKey,
                         onValueChange = { key ->
-                            onUpdateSettings { it.copy(geminiApiKey = key.trim()) }
+                            onUpdateSettings { it.copy(geminiApiKey = AiDebugLogger.sanitizeApiKey(key)) }
                         },
                         label = { Text("Google Gemini API Key") },
                         placeholder = { Text("AIza... 또는 AQ...") },
@@ -413,6 +424,77 @@ fun SettingsScreen(
                         },
                         modifier = Modifier.fillMaxWidth(),
                     )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            enabled = !isTestingApiKey,
+                            onClick = {
+                                isTestingApiKey = true
+                                apiTestResultMessage = "Google 서버에 API 키 유효성 및 사용 가능 모델을 조회 중입니다..."
+                                apiTestIsError = false
+                                scope.launch {
+                                    val res = aiService.runApiKeyDiagnostics(settings.geminiApiKey)
+                                    isTestingApiKey = false
+                                    res.fold(
+                                        onSuccess = { msg ->
+                                            apiTestIsError = false
+                                            apiTestResultMessage = msg
+                                        },
+                                        onFailure = { err ->
+                                            apiTestIsError = true
+                                            apiTestResultMessage = err.message ?: "API 키 진단 실패"
+                                        },
+                                    )
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            if (isTestingApiKey) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("진단 중...")
+                            } else {
+                                Text("⚡ API 키 연결 진단")
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = { showAiDebugLogDialog = true },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("📜 디버그 로그 (${aiLogs.size})")
+                        }
+                    }
+
+                    apiTestResultMessage?.let { msg ->
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (apiTestIsError) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+
+                    if (aiLogs.isNotEmpty()) {
+                        TextButton(
+                            onClick = {
+                                copyTextToClipboard(
+                                    context = context,
+                                    label = "AI_Debug_Logs",
+                                    text = AiDebugLogger.exportAllAsText(),
+                                )
+                            },
+                        ) {
+                            Text("📋 최근 AI 디버그 로그 전체 클립보드 복사")
+                        }
+                    }
                 }
             }
         }
@@ -634,5 +716,9 @@ fun SettingsScreen(
                 }
             },
         )
+    }
+
+    if (showAiDebugLogDialog) {
+        AiDebugLogDialog(onDismiss = { showAiDebugLogDialog = false })
     }
 }

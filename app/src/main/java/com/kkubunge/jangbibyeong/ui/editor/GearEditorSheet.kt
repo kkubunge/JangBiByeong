@@ -68,6 +68,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.kkubunge.jangbibyeong.ai.AiDebugLogger
 import com.kkubunge.jangbibyeong.ai.AiGearSpecResult
 import com.kkubunge.jangbibyeong.ai.GearSpecSearchService
 import com.kkubunge.jangbibyeong.model.GearItem
@@ -75,8 +76,10 @@ import com.kkubunge.jangbibyeong.model.GearStatus
 import com.kkubunge.jangbibyeong.model.HobbyCategory
 import com.kkubunge.jangbibyeong.model.PurchaseCondition
 import com.kkubunge.jangbibyeong.model.SpecEntry
+import com.kkubunge.jangbibyeong.ui.components.AiDebugLogDialog
 import com.kkubunge.jangbibyeong.ui.components.DateInputField
 import com.kkubunge.jangbibyeong.ui.components.GearPhotoBox
+import com.kkubunge.jangbibyeong.ui.components.copyTextToClipboard
 import com.kkubunge.jangbibyeong.util.DateMoneyUtils
 import com.kkubunge.jangbibyeong.util.PhotoStorage
 import kotlinx.coroutines.launch
@@ -174,6 +177,7 @@ fun GearEditorDialog(
     var aiFeedbackMessage by remember { mutableStateOf<String?>(null) }
     var aiIsError by remember { mutableStateOf(false) }
     var showApiKeyPrompt by remember { mutableStateOf(false) }
+    var showDebugLogDialog by remember { mutableStateOf(false) }
     var pendingAiAction by remember { mutableStateOf(PendingAiAction.NONE) }
     var tempApiKeyInput by remember { mutableStateOf(geminiApiKey) }
 
@@ -546,11 +550,20 @@ fun GearEditorDialog(
                     }
 
                     // 2. 장비 모델명 & 텍스트 기반 Google AI 스펙 자동 검색
-                    Text(
-                        text = "2. 장비 이름 · 텍스트 기반 AI 스펙 검색",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "2. 장비 이름 · 텍스트 기반 AI 스펙 검색",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        TextButton(onClick = { showDebugLogDialog = true }) {
+                            Text("📜 디버그 로그")
+                        }
+                    }
                     OutlinedTextField(
                         value = name,
                         onValueChange = {
@@ -587,12 +600,11 @@ fun GearEditorDialog(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Text(
                                     text = msg,
@@ -602,20 +614,40 @@ fun GearEditorDialog(
                                     } else {
                                         MaterialTheme.colorScheme.onSurface
                                     },
-                                    modifier = Modifier.weight(1f),
                                 )
-                                if (!isSearchingAi && geminiApiKey.isBlank()) {
-                                    TextButton(
-                                        onClick = {
-                                            pendingAiAction = if (photoPaths.isNotEmpty()) {
-                                                PendingAiAction.IMAGE_SEARCH
-                                            } else {
-                                                PendingAiAction.TEXT_SEARCH
-                                            }
-                                            showApiKeyPrompt = true
-                                        },
+                                if (!isSearchingAi) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End,
+                                        verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Text("API 키 입력")
+                                        TextButton(
+                                            onClick = {
+                                                tempApiKeyInput = geminiApiKey
+                                                pendingAiAction = if (photoPaths.isNotEmpty() && name.isBlank()) {
+                                                    PendingAiAction.IMAGE_SEARCH
+                                                } else {
+                                                    PendingAiAction.TEXT_SEARCH
+                                                }
+                                                showApiKeyPrompt = true
+                                            },
+                                        ) {
+                                            Text(if (geminiApiKey.isBlank()) "🔑 API 키 입력" else "🔑 API 키 변경")
+                                        }
+                                        TextButton(
+                                            onClick = {
+                                                copyTextToClipboard(
+                                                    context = context,
+                                                    label = "AI_Debug_Log",
+                                                    text = AiDebugLogger.exportAllAsText(),
+                                                )
+                                            },
+                                        ) {
+                                            Text("📋 로그 복사")
+                                        }
+                                        OutlinedButton(onClick = { showDebugLogDialog = true }) {
+                                            Text("🔍 상세 로그 보기")
+                                        }
                                     }
                                 }
                             }
@@ -965,5 +997,9 @@ fun GearEditorDialog(
                 }
             },
         )
+    }
+
+    if (showDebugLogDialog) {
+        AiDebugLogDialog(onDismiss = { showDebugLogDialog = false })
     }
 }
