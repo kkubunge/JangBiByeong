@@ -51,6 +51,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.kkubunge.jangbibyeong.BuildConfig
 import com.kkubunge.jangbibyeong.model.AppSettings
@@ -88,6 +90,7 @@ fun SettingsScreen(
     var newCategoryEmoji by remember { mutableStateOf("🏕️") }
     var newCategoryName by remember { mutableStateOf("") }
     var showResetConfirm by remember { mutableStateOf(false) }
+    var showApiKey by remember { mutableStateOf(false) }
 
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/zip"),
@@ -364,6 +367,52 @@ fun SettingsScreen(
                             },
                         )
                     }
+                }
+            }
+        }
+
+        // Google Gemini AI 스펙 검색 설정
+        item {
+            OutlinedCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "🤖 Google Gemini AI 스펙 자동 검색",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "장비 등록 화면에서 장비 모델명만 입력하고 [Google AI로 기본 스펙 자동 채우기]를 누르면 인터넷 검색을 통해 브랜드, 세부 품목, 출시가, 상세 스펙(무게·규격·소재 등)을 자동으로 채워줍니다.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = settings.geminiApiKey,
+                        onValueChange = { key ->
+                            onUpdateSettings { it.copy(geminiApiKey = key.trim()) }
+                        },
+                        label = { Text("Google Gemini API Key") },
+                        placeholder = { Text("AIza... 또는 AQ...") },
+                        singleLine = true,
+                        visualTransformation = if (showApiKey) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
+                        trailingIcon = {
+                            TextButton(onClick = { showApiKey = !showApiKey }) {
+                                Text(if (showApiKey) "숨김" else "보기")
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             }
         }

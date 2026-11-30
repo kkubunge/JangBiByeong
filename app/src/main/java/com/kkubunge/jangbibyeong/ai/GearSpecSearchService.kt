@@ -1,0 +1,261 @@
+package com.kkubunge.jangbibyeong.ai
+
+import com.kkubunge.jangbibyeong.model.HobbyCategory
+import com.kkubunge.jangbibyeong.model.SpecEntry
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+
+data class AiGearSpecResult(
+    val officialName: String,
+    val brand: String,
+    val categoryId: String,
+    val subCategory: String,
+    val estimatedPriceWon: Long,
+    val specs: List<SpecEntry>,
+    val summary: String,
+)
+
+class GearSpecSearchService {
+
+    private val httpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .build()
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    suspend fun searchGearSpecs(
+        gearNameQuery: String,
+        brandHint: String = "",
+        categories: List<HobbyCategory> = HobbyCategory.defaults(),
+        apiKey: String,
+    ): Result<AiGearSpecResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanKey = apiKey.trim()
+            if (cleanKey.isEmpty()) {
+                throw IllegalArgumentException("Google Gemini API 키가 설정되지 않았습니다.")
+            }
+            val cleanQuery = gearNameQuery.trim()
+            if (cleanQuery.isEmpty()) {
+                throw IllegalArgumentException("검색할 장비 이름을 입력해 주세요.")
+            }
+
+            val categoryGuide = categories.joinToString(", ") { "${it.id}(${it.name})" }
+            val fullTarget = if (brandHint.isNotBlank()) "${brandHint.trim()} $cleanQuery" else cleanQuery
+
+            val prompt = """
+                너는 취미 장비(캠핑, 백패킹, 카메라, 렌즈, 자전거, 오디오, 커피 머신/그라인더, 키보드, 낚시, 등산, 골프, 악기 등)의 정확한 제원(스펙)과 출시 정보를 찾아주는 전문 데이터베이스 도우미야.
+                사용자가 입력한 장비 이름을 인터넷 검색으로 확인해서 정확한 공식 스펙을 한국어로 정리해줘.
+
+                검색 대상 장비: "$fullTarget"
+                선택 가능한 categoryId 목록: [$categoryGuide]
+
+                규칙:
+                1. 반드시 아래 JSON 형식으로만 응답해 (마크다운이나 다른 부연 설명 없이 순수 JSON 객체만 출력):
+                {
+                  "officialName": "공식 모델명 (브랜드 제외, 예: 알락 2 (Allak 2), FE 24-70mm F2.8 GM II)",
+                  "brand": "브랜드/제조사명 (예: 힐레베르그, Sony, 시마노)",
+                  "categoryId": "위 목록 중 가장 알맞은 categoryId 문자열 1개",
+                  "subCategory": "세부 품목 분류 (예: 백패킹 텐트, 표준 줌렌즈, 전동 그라인더, 로드바이크)",
+                  "estimatedPriceWon": 1500000,
+                  "specs": [
+                    {"key": "무게", "value": "3.3kg (패킹 기준)"},
+                    {"key": "크기/규격", "value": "225 x 130 x 105cm"},
+                    {"key": "소재/재질", "value": "Kerlon 1200"}
+                  ],
+                  "summary": "이 장비의 핵심 특징과 포지션을 1~2문장으로 요약"
+                }
+                2. specs 배열에는 해당 장비 품목에서 가장 중요한 실제 스펙(무게, 크기/치수, 재질/소재, 용량, 마운트/규격, 출력/배터리 등)을 5~8개 항목으로 구체적인 수치와 단위를 포함해 작성해줘.
+                3. estimatedPriceWon은 한국 원화(KRW) 기준 신품 출시가 또는 대표 시세를 정수(숫자)로 적고, 알 수 없으면 0으로 적어줘.
+            """.trimIndent()
+
+            // 1차: Google Search 실시간 인터넷 검색 그라운딩 활성화 호출
+            val searchAnchoredRaw = callGeminiWithFallback(
+                prompt = prompt,
+                apiKey = cleanKey,
+                useGoogleSearch = true,
+            )
+            if (!searchAnchoredRaw.isNullOrBlank()) {
+                parseGearSpecJson(searchAnchoredRaw, cleanQuery, categories)?.let {
+                    return@runCatching it
+                }
+            }
+
+            // 2차 폴백: Google Search 미지원 키/엔드포인트를 위해 표준 JSON 모드로 재시도
+            val standardRaw = callGeminiWithFallback(
+                prompt = prompt,
+                apiKey = cleanKey,
+                useGoogleSearch = false,
+            ) ?: throw IllegalStateException("Google AI 응답을 받지 못했습니다. API 키와 네트워크 상태를 확인해 주세요.")
+
+            parseGearSpecJson(standardRaw, cleanQuery, categories)
+                ?: throw IllegalStateException("장비 스펙 응답을 해석하지 못했습니다. 장비명을 조금 더 구체적으로 입력해 보세요.")
+        }
+    }
+
+    private fun callGeminiWithFallback(
+        prompt: String,
+        apiKey: String,
+        useGoogleSearch: Boolean,
+    ): String? {
+        val bodyJson = buildRequestBody(prompt = prompt, useGoogleSearch = useGoogleSearch)
+        val mediaType = "application/json; charset=utf-8".toMediaType()
+
+        for (url in resolveEndpoints(apiKey)) {
+            val text = runCatching {
+                val req = Request.Builder()
+                    .url(url)
+                    .header("x-goog-api-key", apiKey)
+                    .post(bodyJson.toRequestBody(mediaType))
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    val raw = resp.body?.string() ?: return@use null
+                    extractTextFromResponse(raw)
+                }
+            }.getOrNull()
+            if (!text.isNullOrBlank()) return text
+        }
+        return null
+    }
+
+    private fun buildRequestBody(
+        prompt: String,
+        useGoogleSearch: Boolean,
+    ): String {
+        return buildJsonObject {
+            put(
+                "contents",
+                buildJsonArray {
+                    add(
+                        buildJsonObject {
+                            put("role", "user")
+                            put(
+                                "parts",
+                                buildJsonArray {
+                                    add(buildJsonObject { put("text", prompt) })
+                                },
+                            )
+                        },
+                    )
+                },
+            )
+            if (useGoogleSearch) {
+                put(
+                    "tools",
+                    buildJsonArray {
+                        add(
+                            buildJsonObject {
+                                put("google_search", buildJsonObject {})
+                            },
+                        )
+                    },
+                )
+            }
+            put(
+                "generationConfig",
+                buildJsonObject {
+                    if (!useGoogleSearch) {
+                        put("responseMimeType", "application/json")
+                    }
+                    put("temperature", 0.1)
+                },
+            )
+        }.toString()
+    }
+
+    private fun extractTextFromResponse(responseBody: String): String? {
+        return runCatching {
+            val root = json.parseToJsonElement(responseBody).jsonObject
+            val candidates = root["candidates"] as? JsonArray ?: return null
+            val first = candidates.firstOrNull() as? JsonObject ?: return null
+            val content = first["content"] as? JsonObject ?: return null
+            val parts = content["parts"] as? JsonArray ?: return null
+            parts.mapNotNull { part ->
+                (part as? JsonObject)?.get("text")?.jsonPrimitive?.content
+            }.joinToString("\n").takeIf { it.isNotBlank() }
+        }.getOrNull()
+    }
+
+    companion object {
+        internal fun resolveEndpoints(apiKey: String): List<String> {
+            val cleanKey = apiKey.trim()
+            if (cleanKey.isEmpty()) return emptyList()
+            val encodedKey = URLEncoder.encode(cleanKey, "UTF-8")
+            return listOf(
+                "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$encodedKey",
+                "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=$encodedKey",
+                "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=$encodedKey",
+                "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent?key=$encodedKey",
+                "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent?key=$encodedKey",
+            )
+        }
+
+        internal fun parseGearSpecJson(
+            rawText: String,
+            fallbackName: String,
+            categories: List<HobbyCategory> = HobbyCategory.defaults(),
+        ): AiGearSpecResult? {
+            val trimmed = rawText.trim()
+            val start = trimmed.indexOf('{')
+            val end = trimmed.lastIndexOf('}')
+            if (start < 0 || end <= start) return null
+
+            return runCatching {
+                val parser = Json { ignoreUnknownKeys = true }
+                val obj = parser.parseToJsonElement(trimmed.substring(start, end + 1)).jsonObject
+
+                val officialName = obj["officialName"]?.jsonPrimitive?.content?.trim()
+                    .takeUnless { it.isNullOrBlank() } ?: fallbackName
+                val brand = obj["brand"]?.jsonPrimitive?.content?.trim().orEmpty()
+                val rawCatId = obj["categoryId"]?.jsonPrimitive?.content?.trim().orEmpty()
+                val validCatId = categories.firstOrNull { it.id.equals(rawCatId, ignoreCase = true) }?.id
+                    ?: categories.firstOrNull()?.id
+                    ?: "etc"
+                val subCategory = obj["subCategory"]?.jsonPrimitive?.content?.trim().orEmpty()
+
+                val priceRaw = obj["estimatedPriceWon"]?.jsonPrimitive?.content?.trim().orEmpty()
+                val estimatedPriceWon = priceRaw.filter { it.isDigit() }.toLongOrNull() ?: 0L
+
+                val specs = obj["specs"]?.jsonArray?.mapNotNull { el ->
+                    val sObj = el as? JsonObject ?: return@mapNotNull null
+                    val k = sObj["key"]?.jsonPrimitive?.content?.trim().orEmpty()
+                    val v = sObj["value"]?.jsonPrimitive?.content?.trim().orEmpty()
+                    if (k.isNotBlank() && v.isNotBlank()) SpecEntry(k, v) else null
+                }.orEmpty()
+
+                val summary = obj["summary"]?.jsonPrimitive?.content?.trim().orEmpty()
+
+                if (specs.isEmpty() && brand.isBlank() && subCategory.isBlank()) {
+                    null
+                } else {
+                    AiGearSpecResult(
+                        officialName = officialName,
+                        brand = brand,
+                        categoryId = validCatId,
+                        subCategory = subCategory,
+                        estimatedPriceWon = estimatedPriceWon,
+                        specs = specs,
+                        summary = summary,
+                    )
+                }
+            }.getOrNull()
+        }
+    }
+}

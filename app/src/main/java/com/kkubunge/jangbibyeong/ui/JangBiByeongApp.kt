@@ -241,6 +241,12 @@ fun JangBiByeongApp(
                 GearEditorDialog(
                     initialGear = null,
                     categories = snapshot.categories,
+                    geminiApiKey = snapshot.settings.geminiApiKey,
+                    onSaveApiKey = { newKey ->
+                        scope.launch {
+                            repository.updateSettings { it.copy(geminiApiKey = newKey) }
+                        }
+                    },
                     onSave = { item ->
                         showNewGearEditor = false
                         scope.launch {
@@ -257,6 +263,12 @@ fun JangBiByeongApp(
                 GearEditorDialog(
                     initialGear = target,
                     categories = snapshot.categories,
+                    geminiApiKey = snapshot.settings.geminiApiKey,
+                    onSaveApiKey = { newKey ->
+                        scope.launch {
+                            repository.updateSettings { it.copy(geminiApiKey = newKey) }
+                        }
+                    },
                     onSave = { updated ->
                         editingGear = null
                         scope.launch {

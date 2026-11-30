@@ -28,13 +28,18 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -62,6 +67,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.kkubunge.jangbibyeong.ai.GearSpecSearchService
 import com.kkubunge.jangbibyeong.model.GearItem
 import com.kkubunge.jangbibyeong.model.GearStatus
 import com.kkubunge.jangbibyeong.model.HobbyCategory
@@ -79,12 +85,15 @@ import java.io.File
 fun GearEditorDialog(
     initialGear: GearItem?,
     categories: List<HobbyCategory>,
+    geminiApiKey: String,
+    onSaveApiKey: (String) -> Unit,
     defaultStatus: GearStatus = GearStatus.ACTIVE,
     onSave: (GearItem) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val aiService = remember { GearSpecSearchService() }
 
     var categoryId by remember {
         mutableStateOf(
@@ -151,6 +160,83 @@ fun GearEditorDialog(
     }
     var tempCameraFile by remember { mutableStateOf<File?>(null) }
     var validationError by remember { mutableStateOf<String?>(null) }
+
+    // AI 스펙 검색 상태
+    var isSearchingAi by remember { mutableStateOf(false) }
+    var aiFeedbackMessage by remember { mutableStateOf<String?>(null) }
+    var aiIsError by remember { mutableStateOf(false) }
+    var showApiKeyPrompt by remember { mutableStateOf(false) }
+    var tempApiKeyInput by remember { mutableStateOf(geminiApiKey) }
+
+    fun triggerAiSearch(activeKey: String) {
+        if (name.isBlank()) {
+            aiIsError = true
+            aiFeedbackMessage = "먼저 장비 모델명(예: 알락 2, FE 24-70mm GM II, 니체 제로)을 입력해 주세요."
+            return
+        }
+        if (activeKey.isBlank()) {
+            tempApiKeyInput = ""
+            showApiKeyPrompt = true
+            return
+        }
+        if (isSearchingAi) return
+
+        isSearchingAi = true
+        aiIsError = false
+        aiFeedbackMessage = "Google AI가 인터넷에서 '${name.trim()}'의 제원과 시세를 검색하고 있습니다..."
+
+        scope.launch {
+            val result = aiService.searchGearSpecs(
+                gearNameQuery = name,
+                brandHint = brand,
+                categories = categories,
+                apiKey = activeKey,
+            )
+            isSearchingAi = false
+            result.fold(
+                onSuccess = { info ->
+                    name = info.officialName
+                    if (info.brand.isNotBlank()) brand = info.brand
+                    if (info.subCategory.isNotBlank()) subCategory = info.subCategory
+                    if (categories.any { it.id == info.categoryId }) {
+                        categoryId = info.categoryId
+                    }
+                    if (info.estimatedPriceWon > 0L) {
+                        if (status == GearStatus.WISHLIST && targetPriceText.isBlank()) {
+                            targetPriceText = info.estimatedPriceWon.toString()
+                        } else if (status != GearStatus.WISHLIST && purchasePriceText.isBlank()) {
+                            purchasePriceText = info.estimatedPriceWon.toString()
+                        }
+                    }
+                    info.specs.forEach { incoming ->
+                        val existingIdx = specs.indexOfFirst {
+                            it.key.equals(incoming.key, ignoreCase = true)
+                        }
+                        if (existingIdx >= 0) {
+                            specs[existingIdx] = incoming
+                        } else {
+                            specs.add(incoming)
+                        }
+                    }
+                    if (info.summary.isNotBlank() && memo.isBlank()) {
+                        memo = info.summary
+                    }
+                    aiIsError = false
+                    aiFeedbackMessage = buildString {
+                        append("✅ '${ listOf(info.brand, info.officialName).filter { it.isNotBlank() }.joinToString(" ") }' ")
+                        append("기본 스펙 ${info.specs.size}개 항목을 자동으로 채웠습니다.")
+                        if (info.estimatedPriceWon > 0L) {
+                            append(" (참고 시세: ${DateMoneyUtils.formatWon(info.estimatedPriceWon)})")
+                        }
+                    }
+                },
+                onFailure = { err ->
+                    aiIsError = true
+                    aiFeedbackMessage = err.message ?: "AI 스펙 검색에 실패했습니다."
+                },
+            )
+        }
+    }
 
     val galleryLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 8),
@@ -281,6 +367,140 @@ fun GearEditorDialog(
                         )
                     }
 
+                    // 기본 정보 & Google AI 스펙 자동검색을 최상단에 배치하여 이름만 치고 바로 채울 수 있게 구성
+                    Text(
+                        text = "장비 이름 · Google AI 스펙 자동 검색",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = {
+                            name = it
+                            validationError = null
+                        },
+                        label = { Text("장비 모델명 *") },
+                        placeholder = { Text("예: 알락 2, FE 24-70mm GM II, 브롬톤 C라인") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    FilledTonalButton(
+                        onClick = { triggerAiSearch(geminiApiKey) },
+                        enabled = !isSearchingAi,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        if (isSearchingAi) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Google AI 인터넷 스펙 검색 중...")
+                        } else {
+                            Icon(imageVector = Icons.Default.AutoAwesome, contentDescription = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Google AI로 기본 스펙 · 브랜드 · 시세 자동 채우기")
+                        }
+                    }
+
+                    aiFeedbackMessage?.let { msg ->
+                        ElevatedCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = msg,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (aiIsError) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (!isSearchingAi && geminiApiKey.isBlank()) {
+                                    TextButton(onClick = { showApiKeyPrompt = true }) {
+                                        Text("API 키 입력")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = brand,
+                            onValueChange = { brand = it },
+                            label = { Text("브랜드/제조사") },
+                            placeholder = { Text("예: 힐레베르그, Sony") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = subCategory,
+                            onValueChange = { subCategory = it },
+                            label = { Text("세부 품목") },
+                            placeholder = { Text("예: 텐트, 줌렌즈") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = nickname,
+                        onValueChange = { nickname = it },
+                        label = { Text("애칭 (선택)") },
+                        placeholder = { Text("예: 동계 주력기, 금계륵2") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    // 취미 카테고리
+                    Text(
+                        text = "취미 카테고리",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        categories.forEach { cat ->
+                            FilterChip(
+                                selected = categoryId == cat.id,
+                                onClick = { categoryId = cat.id },
+                                label = { Text("${cat.emoji} ${cat.name}") },
+                            )
+                        }
+                    }
+
+                    // 상태 선택
+                    Text(
+                        text = "현재 보유 상태",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        GearStatus.entries.forEach { item ->
+                            FilterChip(
+                                selected = status == item,
+                                onClick = { status = item },
+                                label = { Text(item.label) },
+                            )
+                        }
+                    }
+
                     // 사진 영역
                     Text(
                         text = "장비 사진",
@@ -347,84 +567,65 @@ fun GearEditorDialog(
                         }
                     }
 
-                    // 취미 카테고리
+                    HorizontalDivider()
+
+                    // 스펙 항목 (AI 자동 검색 시 바로 채워지는 영역)
                     Text(
-                        text = "취미 카테고리",
+                        text = "상세 스펙 (무게 · 사이즈 · 규격 등)",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                     )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        categories.forEach { cat ->
-                            FilterChip(
-                                selected = categoryId == cat.id,
-                                onClick = { categoryId = cat.id },
-                                label = { Text("${cat.emoji} ${cat.name}") },
+                    specs.forEachIndexed { idx, spec ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "• ${spec.key}: ${spec.value}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f),
                             )
+                            IconButton(onClick = { specs.removeAt(idx) }) {
+                                Icon(
+                                    imageVector = Icons.Default.Delete,
+                                    contentDescription = "스펙 삭제",
+                                )
+                            }
                         }
                     }
-
-                    // 상태 선택
-                    Text(
-                        text = "현재 보유 상태",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    FlowRow(
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        GearStatus.entries.forEach { item ->
-                            FilterChip(
-                                selected = status == item,
-                                onClick = { status = item },
-                                label = { Text(item.label) },
-                            )
-                        }
-                    }
-
-                    // 기본 정보
-                    OutlinedTextField(
-                        value = name,
-                        onValueChange = {
-                            name = it
-                            validationError = null
-                        },
-                        label = { Text("장비 모델명 *") },
-                        placeholder = { Text("예: 알락 2, FE 24-70mm GM II") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedTextField(
-                            value = brand,
-                            onValueChange = { brand = it },
-                            label = { Text("브랜드/제조사") },
-                            placeholder = { Text("예: 힐레베르그, Sony") },
+                            value = newSpecKey,
+                            onValueChange = { newSpecKey = it },
+                            label = { Text("항목명") },
+                            placeholder = { Text("예: 무게") },
                             singleLine = true,
                             modifier = Modifier.weight(1f),
                         )
                         OutlinedTextField(
-                            value = subCategory,
-                            onValueChange = { subCategory = it },
-                            label = { Text("세부 품목") },
-                            placeholder = { Text("예: 텐트, 줌렌즈") },
+                            value = newSpecVal,
+                            onValueChange = { newSpecVal = it },
+                            label = { Text("스펙 값") },
+                            placeholder = { Text("예: 1.2kg") },
                             singleLine = true,
                             modifier = Modifier.weight(1f),
                         )
+                        IconButton(
+                            onClick = {
+                                if (newSpecKey.isNotBlank() && newSpecVal.isNotBlank()) {
+                                    specs += SpecEntry(newSpecKey.trim(), newSpecVal.trim())
+                                    newSpecKey = ""
+                                    newSpecVal = ""
+                                }
+                            },
+                        ) {
+                            Icon(imageVector = Icons.Default.Add, contentDescription = "스펙 추가")
+                        }
                     }
-
-                    OutlinedTextField(
-                        value = nickname,
-                        onValueChange = { nickname = it },
-                        label = { Text("애칭 (선택)") },
-                        placeholder = { Text("예: 동계 주력기, 금계륵2") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
 
                     HorizontalDivider()
 
@@ -557,64 +758,6 @@ fun GearEditorDialog(
 
                     HorizontalDivider()
 
-                    // 스펙 항목
-                    Text(
-                        text = "상세 스펙 (무게 · 사이즈 · 규격 등)",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    specs.forEachIndexed { idx, spec ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = "• ${spec.key}: ${spec.value}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.weight(1f),
-                            )
-                            IconButton(onClick = { specs.removeAt(idx) }) {
-                                Icon(
-                                    imageVector = Icons.Default.Delete,
-                                    contentDescription = "스펙 삭제",
-                                )
-                            }
-                        }
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        OutlinedTextField(
-                            value = newSpecKey,
-                            onValueChange = { newSpecKey = it },
-                            label = { Text("항목명") },
-                            placeholder = { Text("예: 무게") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                        )
-                        OutlinedTextField(
-                            value = newSpecVal,
-                            onValueChange = { newSpecVal = it },
-                            label = { Text("스펙 값") },
-                            placeholder = { Text("예: 1.2kg") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                        )
-                        IconButton(
-                            onClick = {
-                                if (newSpecKey.isNotBlank() && newSpecVal.isNotBlank()) {
-                                    specs += SpecEntry(newSpecKey.trim(), newSpecVal.trim())
-                                    newSpecKey = ""
-                                    newSpecVal = ""
-                                }
-                            },
-                        ) {
-                            Icon(imageVector = Icons.Default.Add, contentDescription = "스펙 추가")
-                        }
-                    }
-
                     // 만족도 & 메모
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -650,5 +793,47 @@ fun GearEditorDialog(
                 }
             }
         }
+    }
+
+    if (showApiKeyPrompt) {
+        AlertDialog(
+            onDismissRequest = { showApiKeyPrompt = false },
+            title = { Text("🤖 Google Gemini API 키 입력") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Google AI 실시간 인터넷 검색으로 장비 스펙과 출시가를 찾아오려면 Gemini API 키를 한 번만 등록해 주세요. (설정 탭에서도 언제든 변경할 수 있습니다.)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = tempApiKeyInput,
+                        onValueChange = { tempApiKeyInput = it },
+                        label = { Text("Gemini API Key") },
+                        placeholder = { Text("AIza... 또는 AQ...") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = tempApiKeyInput.isNotBlank(),
+                    onClick = {
+                        val cleaned = tempApiKeyInput.trim()
+                        onSaveApiKey(cleaned)
+                        showApiKeyPrompt = false
+                        triggerAiSearch(cleaned)
+                    },
+                ) {
+                    Text("저장 후 스펙 검색")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showApiKeyPrompt = false }) {
+                    Text("취소")
+                }
+            },
+        )
     }
 }

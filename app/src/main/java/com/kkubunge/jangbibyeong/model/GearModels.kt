@@ -127,6 +127,7 @@ data class AppSettings(
     val autoCheckUpdateOnLaunch: Boolean = true,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val skippedUpdateVersionCode: Int = 0,
+    val geminiApiKey: String = "",
 )
 
 @Serializable

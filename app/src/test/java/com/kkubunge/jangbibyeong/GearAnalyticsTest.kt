@@ -1,5 +1,6 @@
 package com.kkubunge.jangbibyeong
 
+import com.kkubunge.jangbibyeong.ai.GearSpecSearchService
 import com.kkubunge.jangbibyeong.domain.GearAnalytics
 import com.kkubunge.jangbibyeong.model.GearHistoryEvent
 import com.kkubunge.jangbibyeong.model.GearItem
@@ -140,5 +141,39 @@ class GearAnalyticsTest {
                 remote = remoteNewerCode,
             ),
         )
+    }
+
+    @Test
+    fun gearSpecSearchService_parsesJsonWithMarkdownWrapper() {
+        val raw = """
+            ```json
+            {
+              "officialName": "체어제로 (Chair Zero)",
+              "brand": "헬리녹스 (Helinox)",
+              "categoryId": "camping",
+              "subCategory": "초경량 백패킹 체어",
+              "estimatedPriceWon": 159000,
+              "specs": [
+                {"key": "무게", "value": "490g (케이스 포함 510g)"},
+                {"key": "내하중", "value": "120kg"},
+                {"key": "프레임", "value": "DAC 알루미늄 합금"}
+              ],
+              "summary": "500ml 생수병보다 가벼운 초경량 백패킹 의자."
+            }
+            ```
+        """.trimIndent()
+
+        val parsed = GearSpecSearchService.parseGearSpecJson(
+            rawText = raw,
+            fallbackName = "체어제로",
+        )
+
+        assertNotNull(parsed)
+        assertEquals("체어제로 (Chair Zero)", parsed!!.officialName)
+        assertEquals("헬리녹스 (Helinox)", parsed.brand)
+        assertEquals("camping", parsed.categoryId)
+        assertEquals(159_000L, parsed.estimatedPriceWon)
+        assertEquals(3, parsed.specs.size)
+        assertEquals("무게", parsed.specs[0].key)
     }
 }
