@@ -1,5 +1,8 @@
 package com.kkubunge.jangbibyeong.ai
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
 import com.kkubunge.jangbibyeong.model.HobbyCategory
 import com.kkubunge.jangbibyeong.model.SpecEntry
 import kotlinx.coroutines.Dispatchers
@@ -17,6 +20,8 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.ByteArrayOutputStream
+import java.io.File
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
@@ -35,12 +40,15 @@ class GearSpecSearchService {
 
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(75, TimeUnit.SECONDS)
+        .writeTimeout(45, TimeUnit.SECONDS)
         .build()
 
     private val json = Json { ignoreUnknownKeys = true }
 
+    /**
+     * 장비 이름(텍스트)으로 인터넷 검색을 수행해 브랜드, 브랜드 국가, 세부 품목, 시세, 기본 스펙을 가져온다.
+     */
     suspend fun searchGearSpecs(
         gearNameQuery: String,
         brandHint: String = "",
@@ -67,30 +75,13 @@ class GearSpecSearchService {
                 검색 대상 장비: "$fullTarget"
                 선택 가능한 categoryId 목록: [$categoryGuide]
 
-                규칙:
-                1. 반드시 아래 JSON 형식으로만 응답해 (마크다운이나 다른 부연 설명 없이 순수 JSON 객체만 출력):
-                {
-                  "officialName": "공식 모델명 (브랜드 제외, 예: 알락 2 (Allak 2), FE 24-70mm F2.8 GM II)",
-                  "brand": "브랜드/제조사명 (예: 힐레베르그, Sony, 시마노)",
-                  "brandCountry": "국기 이모지 + 브랜드 본사/기원 국가명 (예: 🇸🇪 스웨덴, 🇯🇵 일본, 🇰🇷 대한민국, 🇺🇸 미국, 🇬🇧 영국, 🇩🇪 독일)",
-                  "categoryId": "위 목록 중 가장 알맞은 categoryId 문자열 1개",
-                  "subCategory": "세부 품목 분류 (예: 백패킹 텐트, 표준 줌렌즈, 전동 그라인더, 로드바이크)",
-                  "estimatedPriceWon": 1500000,
-                  "specs": [
-                    {"key": "브랜드 국가", "value": "🇸🇪 스웨덴"},
-                    {"key": "무게", "value": "3.3kg (패킹 기준)"},
-                    {"key": "크기/규격", "value": "225 x 130 x 105cm"},
-                    {"key": "소재/재질", "value": "Kerlon 1200"}
-                  ],
-                  "summary": "이 장비의 핵심 특징과 포지션을 1~2문장으로 요약"
-                }
-                2. specs 배열의 첫 번째 항목에는 반드시 {"key": "브랜드 국가", "value": "국기이모지 국가명"}을 포함하고, 이어서 해당 장비 품목에서 가장 중요한 실제 스펙(무게, 크기/치수, 재질/소재, 용량, 마운트/규격, 출력/배터리 등)을 총 5~9개 항목으로 구체적인 수치와 단위를 포함해 작성해줘.
-                3. estimatedPriceWon은 한국 원화(KRW) 기준 신품 출시가 또는 대표 시세를 정수(숫자)로 적고, 알 수 없으면 0으로 적어줘.
+                ${jsonInstructionBlock()}
             """.trimIndent()
 
             // 1차: Google Search 실시간 인터넷 검색 그라운딩 활성화 호출
             val searchAnchoredRaw = callGeminiWithFallback(
                 prompt = prompt,
+                base64Jpeg = null,
                 apiKey = cleanKey,
                 useGoogleSearch = true,
             )
@@ -100,9 +91,10 @@ class GearSpecSearchService {
                 }
             }
 
-            // 2차 폴백: Google Search 미지원 키/엔드포인트를 위해 표준 JSON 모드로 재시도
+            // 2차 폴백: 표준 JSON 모드로 재시도
             val standardRaw = callGeminiWithFallback(
                 prompt = prompt,
+                base64Jpeg = null,
                 apiKey = cleanKey,
                 useGoogleSearch = false,
             ) ?: throw IllegalStateException("Google AI 응답을 받지 못했습니다. API 키와 네트워크 상태를 확인해 주세요.")
@@ -112,12 +104,103 @@ class GearSpecSearchService {
         }
     }
 
+    /**
+     * 업로드된 장비 사진(외형, 로고, 제품 라벨, 박스, 각인 등)을 Google Gemini Vision + Google Search로 분석하여
+     * 제품명(모델명), 브랜드, 브랜드 국가, 카테고리, 시세, 기본 스펙을 자동으로 식별해 반환한다.
+     */
+    suspend fun recognizeGearFromPhotoFile(
+        photoFile: File,
+        nameHint: String = "",
+        categories: List<HobbyCategory> = HobbyCategory.defaults(),
+        apiKey: String,
+    ): Result<AiGearSpecResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanKey = apiKey.trim()
+            if (cleanKey.isEmpty()) {
+                throw IllegalArgumentException("Google Gemini API 키가 설정되지 않았습니다.")
+            }
+            if (!photoFile.exists()) {
+                throw IllegalArgumentException("분석할 사진 파일을 찾을 수 없습니다.")
+            }
+
+            val base64Jpeg = encodePhotoFileToBase64Jpeg(photoFile, maxDimension = 1024)
+                ?: throw IllegalStateException("사진 이미지를 읽지 못했습니다.")
+
+            val categoryGuide = categories.joinToString(", ") { "${it.id}(${it.name})" }
+            val hintBlock = if (nameHint.isNotBlank()) {
+                "\n사용자 입력 힌트: \"${nameHint.trim()}\""
+            } else {
+                ""
+            }
+
+            val prompt = """
+                너는 취미 장비 사진을 보고 정확한 브랜드와 모델명(제품명), 브랜드 국가, 제원(스펙)을 식별하는 시각 검색 전문가야.
+                첨부된 사진 속 장비의 외형 디자인, 브랜드 로고, 각인된 모델명 텍스트, 렌즈 경통 표기, 제품 라벨이나 박스 문구를 정밀하게 읽고 인터넷 검색으로 확인해서 제품명과 공식 스펙을 한국어로 정리해줘.$hintBlock
+
+                선택 가능한 categoryId 목록: [$categoryGuide]
+
+                ${jsonInstructionBlock()}
+            """.trimIndent()
+
+            // 1차: 이미지 + Google Search 그라운딩 결합 호출
+            val searchAnchoredRaw = callGeminiWithFallback(
+                prompt = prompt,
+                base64Jpeg = base64Jpeg,
+                apiKey = cleanKey,
+                useGoogleSearch = true,
+            )
+            if (!searchAnchoredRaw.isNullOrBlank()) {
+                parseGearSpecJson(searchAnchoredRaw, nameHint.ifBlank { "인식된 장비" }, categories)?.let {
+                    return@runCatching it
+                }
+            }
+
+            // 2차 폴백: 이미지 + 표준 JSON 응답 모드 호출
+            val standardRaw = callGeminiWithFallback(
+                prompt = prompt,
+                base64Jpeg = base64Jpeg,
+                apiKey = cleanKey,
+                useGoogleSearch = false,
+            ) ?: throw IllegalStateException("사진에서 장비 정보를 인식하지 못했습니다. API 키와 네트워크 상태를 확인해 주세요.")
+
+            parseGearSpecJson(standardRaw, nameHint.ifBlank { "인식된 장비" }, categories)
+                ?: throw IllegalStateException("사진 속 장비의 모델명을 특정하지 못했습니다. 로고나 전체 형태가 잘 보이는 사진으로 다시 시도해 보세요.")
+        }
+    }
+
+    private fun jsonInstructionBlock(): String = """
+        규칙:
+        1. 반드시 아래 JSON 형식으로만 응답해 (마크다운이나 다른 부연 설명 없이 순수 JSON 객체만 출력):
+        {
+          "officialName": "공식 모델명 (브랜드 제외, 예: 알락 2 (Allak 2), FE 24-70mm F2.8 GM II)",
+          "brand": "브랜드/제조사명 (예: 힐레베르그, Sony, 시마노)",
+          "brandCountry": "국기 이모지 + 브랜드 본사/기원 국가명 (예: 🇸🇪 스웨덴, 🇯🇵 일본, 🇰🇷 대한민국, 🇺🇸 미국, 🇬🇧 영국, 🇩🇪 독일)",
+          "categoryId": "위 목록 중 가장 알맞은 categoryId 문자열 1개",
+          "subCategory": "세부 품목 분류 (예: 백패킹 텐트, 표준 줌렌즈, 전동 그라인더, 로드바이크)",
+          "estimatedPriceWon": 1500000,
+          "specs": [
+            {"key": "브랜드 국가", "value": "🇸🇪 스웨덴"},
+            {"key": "무게", "value": "3.3kg (패킹 기준)"},
+            {"key": "크기/규격", "value": "225 x 130 x 105cm"},
+            {"key": "소재/재질", "value": "Kerlon 1200"}
+          ],
+          "summary": "이 장비의 핵심 특징과 포지션을 1~2문장으로 요약"
+        }
+        2. specs 배열의 첫 번째 항목에는 반드시 {"key": "브랜드 국가", "value": "국기이모지 국가명"}을 포함하고, 이어서 해당 장비 품목에서 가장 중요한 실제 스펙(무게, 크기/치수, 재질/소재, 용량, 마운트/규격, 출력/배터리 등)을 총 5~9개 항목으로 구체적인 수치와 단위를 포함해 작성해줘.
+        3. estimatedPriceWon은 한국 원화(KRW) 기준 신품 출시가 또는 대표 시세를 정수(숫자)로 적고, 알 수 없으면 0으로 적어줘.
+    """.trimIndent()
+
     private fun callGeminiWithFallback(
         prompt: String,
+        base64Jpeg: String?,
         apiKey: String,
         useGoogleSearch: Boolean,
     ): String? {
-        val bodyJson = buildRequestBody(prompt = prompt, useGoogleSearch = useGoogleSearch)
+        val bodyJson = buildRequestBody(
+            prompt = prompt,
+            base64Jpeg = base64Jpeg,
+            useGoogleSearch = useGoogleSearch,
+        )
         val mediaType = "application/json; charset=utf-8".toMediaType()
 
         for (url in resolveEndpoints(apiKey)) {
@@ -138,8 +221,9 @@ class GearSpecSearchService {
         return null
     }
 
-    private fun buildRequestBody(
+    internal fun buildRequestBody(
         prompt: String,
+        base64Jpeg: String? = null,
         useGoogleSearch: Boolean,
     ): String {
         return buildJsonObject {
@@ -152,6 +236,19 @@ class GearSpecSearchService {
                             put(
                                 "parts",
                                 buildJsonArray {
+                                    if (!base64Jpeg.isNullOrBlank()) {
+                                        add(
+                                            buildJsonObject {
+                                                put(
+                                                    "inline_data",
+                                                    buildJsonObject {
+                                                        put("mime_type", "image/jpeg")
+                                                        put("data", base64Jpeg)
+                                                    },
+                                                )
+                                            },
+                                        )
+                                    }
                                     add(buildJsonObject { put("text", prompt) })
                                 },
                             )
@@ -181,6 +278,45 @@ class GearSpecSearchService {
                 },
             )
         }.toString()
+    }
+
+    private fun encodePhotoFileToBase64Jpeg(photoFile: File, maxDimension: Int): String? {
+        return runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(photoFile.absolutePath, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+
+            var sampleSize = 1
+            while (
+                bounds.outWidth / sampleSize > maxDimension * 2 ||
+                bounds.outHeight / sampleSize > maxDimension * 2
+            ) {
+                sampleSize *= 2
+            }
+
+            val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val decoded = BitmapFactory.decodeFile(photoFile.absolutePath, opts) ?: return@runCatching null
+
+            val ratio = minOf(
+                maxDimension.toFloat() / decoded.width.toFloat(),
+                maxDimension.toFloat() / decoded.height.toFloat(),
+                1f,
+            )
+            val finalBmp = if (ratio < 1f) {
+                val targetW = (decoded.width * ratio).toInt().coerceAtLeast(1)
+                val targetH = (decoded.height * ratio).toInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(decoded, targetW, targetH, true).also {
+                    if (it !== decoded) decoded.recycle()
+                }
+            } else {
+                decoded
+            }
+
+            val out = ByteArrayOutputStream()
+            finalBmp.compress(Bitmap.CompressFormat.JPEG, 84, out)
+            finalBmp.recycle()
+            Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+        }.getOrNull()
     }
 
     private fun extractTextFromResponse(responseBody: String): String? {

@@ -180,4 +180,19 @@ class GearAnalyticsTest {
         assertEquals("🇰🇷 대한민국", parsed.specs[0].value)
         assertEquals("무게", parsed.specs[1].key)
     }
+
+    @Test
+    fun gearSpecSearchService_buildsMultimodalRequestBodyWithInlineImage() {
+        val service = GearSpecSearchService()
+        val body = service.buildRequestBody(
+            prompt = "사진 속 장비를 분석해줘",
+            base64Jpeg = "DUMMY_BASE64_IMAGE_DATA",
+            useGoogleSearch = true,
+        )
+
+        assertTrue(body.contains("\"inline_data\""))
+        assertTrue(body.contains("\"image/jpeg\""))
+        assertTrue(body.contains("DUMMY_BASE64_IMAGE_DATA"))
+        assertTrue(body.contains("\"google_search\""))
+    }
 }

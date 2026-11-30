@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ImageSearch
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Star
@@ -67,6 +68,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.kkubunge.jangbibyeong.ai.AiGearSpecResult
 import com.kkubunge.jangbibyeong.ai.GearSpecSearchService
 import com.kkubunge.jangbibyeong.model.GearItem
 import com.kkubunge.jangbibyeong.model.GearStatus
@@ -79,6 +81,12 @@ import com.kkubunge.jangbibyeong.util.DateMoneyUtils
 import com.kkubunge.jangbibyeong.util.PhotoStorage
 import kotlinx.coroutines.launch
 import java.io.File
+
+private enum class PendingAiAction {
+    NONE,
+    TEXT_SEARCH,
+    IMAGE_SEARCH,
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -161,21 +169,68 @@ fun GearEditorDialog(
     var tempCameraFile by remember { mutableStateOf<File?>(null) }
     var validationError by remember { mutableStateOf<String?>(null) }
 
-    // AI 스펙 검색 상태
+    // AI 스펙/이미지 검색 상태
     var isSearchingAi by remember { mutableStateOf(false) }
     var aiFeedbackMessage by remember { mutableStateOf<String?>(null) }
     var aiIsError by remember { mutableStateOf(false) }
     var showApiKeyPrompt by remember { mutableStateOf(false) }
+    var pendingAiAction by remember { mutableStateOf(PendingAiAction.NONE) }
     var tempApiKeyInput by remember { mutableStateOf(geminiApiKey) }
 
-    fun triggerAiSearch(activeKey: String) {
+    fun applyAiResult(info: AiGearSpecResult, fromImage: Boolean) {
+        name = info.officialName
+        validationError = null
+        if (info.brand.isNotBlank()) brand = info.brand
+        if (info.subCategory.isNotBlank()) subCategory = info.subCategory
+        if (categories.any { it.id == info.categoryId }) {
+            categoryId = info.categoryId
+        }
+        if (info.estimatedPriceWon > 0L) {
+            if (status == GearStatus.WISHLIST && targetPriceText.isBlank()) {
+                targetPriceText = info.estimatedPriceWon.toString()
+            } else if (status != GearStatus.WISHLIST && purchasePriceText.isBlank()) {
+                purchasePriceText = info.estimatedPriceWon.toString()
+            }
+        }
+        info.specs.forEachIndexed { idx, incoming ->
+            val existingIdx = specs.indexOfFirst {
+                it.key.equals(incoming.key, ignoreCase = true)
+            }
+            if (existingIdx >= 0) {
+                specs[existingIdx] = incoming
+            } else if (incoming.key == GearSpecSearchService.SPEC_KEY_BRAND_COUNTRY || idx == 0) {
+                specs.add(0, incoming)
+            } else {
+                specs.add(incoming)
+            }
+        }
+        if (info.summary.isNotBlank() && memo.isBlank()) {
+            memo = info.summary
+        }
+        aiIsError = false
+        val brandLabel = listOf(
+            info.brand,
+            info.brandCountry.takeIf { it.isNotBlank() }?.let { "($it)" },
+        ).filterNotNull().joinToString(" ")
+        val sourceTag = if (fromImage) "📷 사진 이미지 검색 완료" else "✨ 이름 검색 완료"
+        aiFeedbackMessage = buildString {
+            append("✅ [$sourceTag] '${listOf(brandLabel, info.officialName).filter { it.isNotBlank() }.joinToString(" ")}' ")
+            append("제품명과 스펙 ${info.specs.size}개 항목을 자동 업데이트했습니다.")
+            if (info.estimatedPriceWon > 0L) {
+                append(" (참고 시세: ${DateMoneyUtils.formatWon(info.estimatedPriceWon)})")
+            }
+        }
+    }
+
+    fun triggerAiTextSearch(activeKey: String) {
         if (name.isBlank()) {
             aiIsError = true
-            aiFeedbackMessage = "먼저 장비 모델명(예: 알락 2, FE 24-70mm GM II, 니체 제로)을 입력해 주세요."
+            aiFeedbackMessage = "먼저 장비 모델명(예: 알락 2, FE 24-70mm GM II)을 입력하거나 사진을 올려주세요."
             return
         }
         if (activeKey.isBlank()) {
             tempApiKeyInput = ""
+            pendingAiAction = PendingAiAction.TEXT_SEARCH
             showApiKeyPrompt = true
             return
         }
@@ -183,7 +238,7 @@ fun GearEditorDialog(
 
         isSearchingAi = true
         aiIsError = false
-        aiFeedbackMessage = "Google AI가 인터넷에서 '${name.trim()}'의 제원과 시세를 검색하고 있습니다..."
+        aiFeedbackMessage = "Google AI가 인터넷에서 '${name.trim()}'의 제원과 브랜드 국가·시세를 검색하고 있습니다..."
 
         scope.launch {
             val result = aiService.searchGearSpecs(
@@ -194,50 +249,56 @@ fun GearEditorDialog(
             )
             isSearchingAi = false
             result.fold(
-                onSuccess = { info ->
-                    name = info.officialName
-                    if (info.brand.isNotBlank()) brand = info.brand
-                    if (info.subCategory.isNotBlank()) subCategory = info.subCategory
-                    if (categories.any { it.id == info.categoryId }) {
-                        categoryId = info.categoryId
-                    }
-                    if (info.estimatedPriceWon > 0L) {
-                        if (status == GearStatus.WISHLIST && targetPriceText.isBlank()) {
-                            targetPriceText = info.estimatedPriceWon.toString()
-                        } else if (status != GearStatus.WISHLIST && purchasePriceText.isBlank()) {
-                            purchasePriceText = info.estimatedPriceWon.toString()
-                        }
-                    }
-                    info.specs.forEachIndexed { idx, incoming ->
-                        val existingIdx = specs.indexOfFirst {
-                            it.key.equals(incoming.key, ignoreCase = true)
-                        }
-                        if (existingIdx >= 0) {
-                            specs[existingIdx] = incoming
-                        } else if (incoming.key == GearSpecSearchService.SPEC_KEY_BRAND_COUNTRY || idx == 0) {
-                            specs.add(0, incoming)
-                        } else {
-                            specs.add(incoming)
-                        }
-                    }
-                    if (info.summary.isNotBlank() && memo.isBlank()) {
-                        memo = info.summary
-                    }
-                    aiIsError = false
-                    aiFeedbackMessage = buildString {
-                        val brandLabel = listOf(info.brand, info.brandCountry.takeIf { it.isNotBlank() }?.let { "($it)" })
-                            .filterNotNull()
-                            .joinToString(" ")
-                        append("✅ '${ listOf(brandLabel, info.officialName).filter { it.isNotBlank() }.joinToString(" ") }' ")
-                        append("기본 스펙 ${info.specs.size}개 항목을 자동으로 채웠습니다.")
-                        if (info.estimatedPriceWon > 0L) {
-                            append(" (참고 시세: ${DateMoneyUtils.formatWon(info.estimatedPriceWon)})")
-                        }
-                    }
-                },
+                onSuccess = { info -> applyAiResult(info, fromImage = false) },
                 onFailure = { err ->
                     aiIsError = true
                     aiFeedbackMessage = err.message ?: "AI 스펙 검색에 실패했습니다."
+                },
+            )
+        }
+    }
+
+    fun triggerAiPhotoRecognition(
+        activeKey: String,
+        targetPhotoRelativePath: String? = photoPaths.firstOrNull(),
+    ) {
+        if (targetPhotoRelativePath.isNullOrBlank()) {
+            aiIsError = true
+            aiFeedbackMessage = "먼저 장비 사진을 앨범에서 선택하거나 직접 촬영해 올려주세요."
+            return
+        }
+        if (activeKey.isBlank()) {
+            tempApiKeyInput = ""
+            pendingAiAction = PendingAiAction.IMAGE_SEARCH
+            showApiKeyPrompt = true
+            return
+        }
+        if (isSearchingAi) return
+
+        val photoFile = PhotoStorage.resolvePhotoFile(context, targetPhotoRelativePath)
+        if (!photoFile.exists()) {
+            aiIsError = true
+            aiFeedbackMessage = "사진 파일을 찾을 수 없습니다."
+            return
+        }
+
+        isSearchingAi = true
+        aiIsError = false
+        aiFeedbackMessage = "📷 Google AI가 업로드된 사진을 분석하여 제품명과 브랜드·스펙을 찾고 있습니다..."
+
+        scope.launch {
+            val result = aiService.recognizeGearFromPhotoFile(
+                photoFile = photoFile,
+                nameHint = name,
+                categories = categories,
+                apiKey = activeKey,
+            )
+            isSearchingAi = false
+            result.fold(
+                onSuccess = { info -> applyAiResult(info, fromImage = true) },
+                onFailure = { err ->
+                    aiIsError = true
+                    aiFeedbackMessage = err.message ?: "사진에서 제품명을 인식하지 못했습니다."
                 },
             )
         }
@@ -248,9 +309,21 @@ fun GearEditorDialog(
     ) { uris ->
         if (uris.isNotEmpty()) {
             scope.launch {
+                var firstNewPhoto: String? = null
                 uris.forEach { uri ->
                     PhotoStorage.importPhotoFromUri(context, uri)?.let { saved ->
                         photoPaths.add(saved)
+                        if (firstNewPhoto == null) firstNewPhoto = saved
+                    }
+                }
+                val targetPhoto = firstNewPhoto
+                if (targetPhoto != null) {
+                    if (geminiApiKey.isNotBlank()) {
+                        // 사진을 올리면 자동으로 이미지 검색을 실행해 제품명과 스펙을 업데이트한다.
+                        triggerAiPhotoRecognition(geminiApiKey, targetPhoto)
+                    } else {
+                        aiIsError = false
+                        aiFeedbackMessage = "📷 사진이 추가되었습니다. [사진으로 제품명·스펙 자동 업데이트] 버튼을 눌러 Gemini API 키를 등록하면 사진을 올릴 때마다 제품명이 자동 입력됩니다."
                     }
                 }
             }
@@ -268,10 +341,17 @@ fun GearEditorDialog(
                     "${context.packageName}.fileprovider",
                     file,
                 )
-                PhotoStorage.importPhotoFromUri(context, uri)?.let { saved ->
-                    photoPaths.add(saved)
-                }
+                val savedPhoto = PhotoStorage.importPhotoFromUri(context, uri)
                 file.delete()
+                if (savedPhoto != null) {
+                    photoPaths.add(savedPhoto)
+                    if (geminiApiKey.isNotBlank()) {
+                        triggerAiPhotoRecognition(geminiApiKey, savedPhoto)
+                    } else {
+                        aiIsError = false
+                        aiFeedbackMessage = "📷 촬영한 사진이 추가되었습니다. 아래 이미지 검색 버튼을 눌러 제품명과 스펙을 자동으로 채워보세요."
+                    }
+                }
             }
         }
     }
@@ -311,7 +391,7 @@ fun GearEditorDialog(
                     Button(
                         onClick = {
                             if (name.isBlank()) {
-                                validationError = "장비 이름(모델명)을 입력해 주세요."
+                                validationError = "장비 이름(모델명)을 입력하거나 사진을 올려 자동 인식해 주세요."
                                 return@Button
                             }
                             val finalSpecs = specs.toMutableList()
@@ -372,9 +452,102 @@ fun GearEditorDialog(
                         )
                     }
 
-                    // 기본 정보 & Google AI 스펙 자동검색을 최상단에 배치하여 이름만 치고 바로 채울 수 있게 구성
+                    // 1. 사진 업로드 & Google AI 이미지 검색 영역 (사진을 올리면 자동으로 제품명·스펙 업데이트!)
                     Text(
-                        text = "장비 이름 · Google AI 스펙 자동 검색",
+                        text = "1. 장비 사진 (올리면 Google AI가 제품명·스펙 자동 인식)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                galleryLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                )
+                            },
+                            enabled = !isSearchingAi,
+                        ) {
+                            Icon(imageVector = Icons.Default.PhotoLibrary, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("앨범에서 사진 올리기")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val (file, uri) = PhotoStorage.createTempCameraUri(context)
+                                tempCameraFile = file
+                                cameraLauncher.launch(uri)
+                            },
+                            enabled = !isSearchingAi,
+                        ) {
+                            Icon(imageVector = Icons.Default.PhotoCamera, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("카메라 촬영")
+                        }
+                    }
+
+                    if (photoPaths.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            photoPaths.forEachIndexed { idx, path ->
+                                Box(modifier = Modifier.size(96.dp)) {
+                                    GearPhotoBox(
+                                        photoPath = path,
+                                        fallbackEmoji = "📷",
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clickable(enabled = !isSearchingAi) {
+                                                triggerAiPhotoRecognition(geminiApiKey, path)
+                                            },
+                                    )
+                                    IconButton(
+                                        onClick = { photoPaths.removeAt(idx) },
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(4.dp)
+                                            .size(24.dp)
+                                            .background(Color.Black.copy(alpha = 0.65f), CircleShape),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = "사진 삭제",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        FilledTonalButton(
+                            onClick = {
+                                triggerAiPhotoRecognition(geminiApiKey, photoPaths.lastOrNull())
+                            },
+                            enabled = !isSearchingAi,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            if (isSearchingAi) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Google AI 이미지 분석 중...")
+                            } else {
+                                Icon(imageVector = Icons.Default.ImageSearch, contentDescription = null)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("올린 사진으로 제품명 · 브랜드 · 스펙 자동 업데이트")
+                            }
+                        }
+                    }
+
+                    // 2. 장비 모델명 & 텍스트 기반 Google AI 스펙 자동 검색
+                    Text(
+                        text = "2. 장비 이름 · 텍스트 기반 AI 스펙 검색",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                     )
@@ -385,13 +558,13 @@ fun GearEditorDialog(
                             validationError = null
                         },
                         label = { Text("장비 모델명 *") },
-                        placeholder = { Text("예: 알락 2, FE 24-70mm GM II, 브롬톤 C라인") },
+                        placeholder = { Text("사진을 올리면 자동 입력되며 직접 입력도 가능합니다") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
 
                     FilledTonalButton(
-                        onClick = { triggerAiSearch(geminiApiKey) },
+                        onClick = { triggerAiTextSearch(geminiApiKey) },
                         enabled = !isSearchingAi,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -401,11 +574,11 @@ fun GearEditorDialog(
                                 strokeWidth = 2.dp,
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Google AI 인터넷 스펙 검색 중...")
+                            Text("Google AI 검색 진행 중...")
                         } else {
                             Icon(imageVector = Icons.Default.AutoAwesome, contentDescription = null)
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Google AI로 기본 스펙 · 브랜드 · 시세 자동 채우기")
+                            Text("장비 이름으로 기본 스펙 · 브랜드 국가 · 시세 자동 채우기")
                         }
                     }
 
@@ -432,7 +605,16 @@ fun GearEditorDialog(
                                     modifier = Modifier.weight(1f),
                                 )
                                 if (!isSearchingAi && geminiApiKey.isBlank()) {
-                                    TextButton(onClick = { showApiKeyPrompt = true }) {
+                                    TextButton(
+                                        onClick = {
+                                            pendingAiAction = if (photoPaths.isNotEmpty()) {
+                                                PendingAiAction.IMAGE_SEARCH
+                                            } else {
+                                                PendingAiAction.TEXT_SEARCH
+                                            }
+                                            showApiKeyPrompt = true
+                                        },
+                                    ) {
                                         Text("API 키 입력")
                                     }
                                 }
@@ -506,77 +688,11 @@ fun GearEditorDialog(
                         }
                     }
 
-                    // 사진 영역
-                    Text(
-                        text = "장비 사진",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                galleryLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                                )
-                            },
-                        ) {
-                            Icon(imageVector = Icons.Default.PhotoLibrary, contentDescription = null)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("앨범 선택")
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                val (file, uri) = PhotoStorage.createTempCameraUri(context)
-                                tempCameraFile = file
-                                cameraLauncher.launch(uri)
-                            },
-                        ) {
-                            Icon(imageVector = Icons.Default.PhotoCamera, contentDescription = null)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("직접 촬영")
-                        }
-                    }
-
-                    if (photoPaths.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            photoPaths.forEachIndexed { idx, path ->
-                                Box(modifier = Modifier.size(92.dp)) {
-                                    GearPhotoBox(
-                                        photoPath = path,
-                                        fallbackEmoji = "📷",
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                    IconButton(
-                                        onClick = { photoPaths.removeAt(idx) },
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .padding(4.dp)
-                                            .size(24.dp)
-                                            .background(Color.Black.copy(alpha = 0.65f), CircleShape),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Close,
-                                            contentDescription = "사진 삭제",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(14.dp),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
                     HorizontalDivider()
 
-                    // 스펙 항목 (AI 자동 검색 시 바로 채워지는 영역)
+                    // 스펙 항목 (AI 자동 검색 시 브랜드 국가 및 제원이 바로 채워지는 영역)
                     Text(
-                        text = "상세 스펙 (무게 · 사이즈 · 규격 등)",
+                        text = "상세 스펙 (브랜드 국가 · 무게 · 사이즈 · 규격 등)",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                     )
@@ -607,7 +723,7 @@ fun GearEditorDialog(
                             value = newSpecKey,
                             onValueChange = { newSpecKey = it },
                             label = { Text("항목명") },
-                            placeholder = { Text("예: 무게") },
+                            placeholder = { Text("예: 브랜드 국가, 무게") },
                             singleLine = true,
                             modifier = Modifier.weight(1f),
                         )
@@ -615,7 +731,7 @@ fun GearEditorDialog(
                             value = newSpecVal,
                             onValueChange = { newSpecVal = it },
                             label = { Text("스펙 값") },
-                            placeholder = { Text("예: 1.2kg") },
+                            placeholder = { Text("예: 🇸🇪 스웨덴, 1.2kg") },
                             singleLine = true,
                             modifier = Modifier.weight(1f),
                         )
@@ -807,7 +923,7 @@ fun GearEditorDialog(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Google AI 실시간 인터넷 검색으로 장비 스펙과 출시가를 찾아오려면 Gemini API 키를 한 번만 등록해 주세요. (설정 탭에서도 언제든 변경할 수 있습니다.)",
+                        text = "Google AI 이미지 검색(사진으로 제품명 자동 인식) 및 인터넷 스펙 검색을 사용하려면 Gemini API 키를 한 번만 등록해 주세요. (설정 탭에서도 언제든 변경할 수 있습니다.)",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -828,10 +944,19 @@ fun GearEditorDialog(
                         val cleaned = tempApiKeyInput.trim()
                         onSaveApiKey(cleaned)
                         showApiKeyPrompt = false
-                        triggerAiSearch(cleaned)
+                        when (pendingAiAction) {
+                            PendingAiAction.IMAGE_SEARCH ->
+                                triggerAiPhotoRecognition(cleaned, photoPaths.lastOrNull())
+                            PendingAiAction.TEXT_SEARCH, PendingAiAction.NONE ->
+                                if (photoPaths.isNotEmpty() && name.isBlank()) {
+                                    triggerAiPhotoRecognition(cleaned, photoPaths.lastOrNull())
+                                } else {
+                                    triggerAiTextSearch(cleaned)
+                                }
+                        }
                     },
                 ) {
-                    Text("저장 후 스펙 검색")
+                    Text("저장 후 자동 인식")
                 }
             },
             dismissButton = {
