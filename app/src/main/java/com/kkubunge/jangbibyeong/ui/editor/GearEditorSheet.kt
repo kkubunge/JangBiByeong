@@ -55,6 +55,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -110,6 +111,8 @@ fun GearEditorDialog(
     categories: List<HobbyCategory>,
     geminiApiKey: String,
     preferKoreanNames: Boolean = true,
+    initialPhotoPaths: List<String> = emptyList(),
+    autoRecognizeInitialPhoto: Boolean = false,
     onSaveApiKey: (String) -> Unit,
     defaultStatus: GearStatus = GearStatus.ACTIVE,
     onSave: (GearItem) -> Unit,
@@ -181,7 +184,7 @@ fun GearEditorDialog(
 
     val photoPaths = remember {
         mutableStateListOf<String>().apply {
-            addAll(initialGear?.photoPaths.orEmpty())
+            addAll((initialGear?.photoPaths.orEmpty() + initialPhotoPaths).distinct())
         }
     }
     var draggingPhotoPath by remember { mutableStateOf<String?>(null) }
@@ -373,6 +376,17 @@ fun GearEditorDialog(
                     aiFeedbackMessage = err.message ?: "사진에서 제품명을 인식하지 못했습니다."
                 },
             )
+        }
+    }
+
+    LaunchedEffect(initialPhotoPaths, autoRecognizeInitialPhoto) {
+        if (autoRecognizeInitialPhoto && initialPhotoPaths.isNotEmpty()) {
+            if (geminiApiKey.isNotBlank()) {
+                triggerAiPhotoRecognition(geminiApiKey, initialPhotoPaths.first())
+            } else {
+                aiIsError = false
+                aiFeedbackMessage = "📷 갤러리에서 공유받은 사진 ${initialPhotoPaths.size}장이 추가되었습니다. [올린 사진으로 제품명 · 브랜드 · 스펙 자동 업데이트]를 눌러 자동 인식해 보세요."
+            }
         }
     }
 

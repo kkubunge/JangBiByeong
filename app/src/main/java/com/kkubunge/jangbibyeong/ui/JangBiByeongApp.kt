@@ -1,25 +1,43 @@
 package com.kkubunge.jangbibyeong.ui
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,13 +45,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import com.kkubunge.jangbibyeong.ai.GearSpecSearchService
 import com.kkubunge.jangbibyeong.data.GearRepository
 import com.kkubunge.jangbibyeong.model.GearItem
 import com.kkubunge.jangbibyeong.model.HistoryEventType
+import com.kkubunge.jangbibyeong.ui.components.GearPhotoBox
 import com.kkubunge.jangbibyeong.ui.detail.GearDetailOverlay
 import com.kkubunge.jangbibyeong.ui.editor.GearEditorDialog
 import com.kkubunge.jangbibyeong.ui.editor.HistoryEventEditorDialog
@@ -44,6 +66,8 @@ import com.kkubunge.jangbibyeong.ui.timeline.TimelineScreen
 import com.kkubunge.jangbibyeong.ui.vault.VaultScreen
 import com.kkubunge.jangbibyeong.update.AppUpdater
 import com.kkubunge.jangbibyeong.update.UpdateUiState
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 private enum class MainTab(
@@ -60,6 +84,8 @@ private enum class MainTab(
 fun JangBiByeongApp(
     repository: GearRepository,
     updater: AppUpdater,
+    sharedPhotosFlow: StateFlow<SharedPhotoBatch?> = MutableStateFlow(null),
+    onConsumeSharedPhotos: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -68,13 +94,35 @@ fun JangBiByeongApp(
 
     val snapshot by repository.snapshot.collectAsState()
     val updateState by updater.state.collectAsState()
+    val incomingSharedBatch by sharedPhotosFlow.collectAsState()
 
     var currentTab by rememberSaveable { mutableStateOf(MainTab.VAULT) }
     var selectedGearId by rememberSaveable { mutableStateOf<String?>(null) }
 
     var showNewGearEditor by remember { mutableStateOf(false) }
+    var newGearInitialPhotos by remember { mutableStateOf<List<String>>(emptyList()) }
+    var autoRecognizeNewGearPhotos by remember { mutableStateOf(false) }
     var editingGear by remember { mutableStateOf<GearItem?>(null) }
     var showGlobalEventEditor by remember { mutableStateOf(false) }
+
+    // 갤러리 공유 사진 처리용 다이얼로그 상태
+    var pendingShareChoicePhotos by remember { mutableStateOf<List<String>?>(null) }
+    var showPickExistingGearForShare by remember { mutableStateOf(false) }
+
+    LaunchedEffect(incomingSharedBatch?.id) {
+        val batch = incomingSharedBatch ?: return@LaunchedEffect
+        onConsumeSharedPhotos()
+        if (batch.photoPaths.isEmpty()) return@LaunchedEffect
+
+        if (snapshot.gears.isEmpty()) {
+            newGearInitialPhotos = batch.photoPaths
+            autoRecognizeNewGearPhotos = true
+            showNewGearEditor = true
+        } else {
+            pendingShareChoicePhotos = batch.photoPaths
+            showPickExistingGearForShare = false
+        }
+    }
 
     val hasAvailableUpdate = updateState is UpdateUiState.UpdateAvailable
 
@@ -277,6 +325,8 @@ fun JangBiByeongApp(
                     categories = snapshot.categories,
                     geminiApiKey = snapshot.settings.geminiApiKey,
                     preferKoreanNames = snapshot.settings.preferKoreanGearNames,
+                    initialPhotoPaths = newGearInitialPhotos,
+                    autoRecognizeInitialPhoto = autoRecognizeNewGearPhotos,
                     onSaveApiKey = { newKey ->
                         scope.launch {
                             repository.updateSettings { it.copy(geminiApiKey = newKey) }
@@ -284,14 +334,129 @@ fun JangBiByeongApp(
                     },
                     onSave = { item ->
                         showNewGearEditor = false
+                        newGearInitialPhotos = emptyList()
+                        autoRecognizeNewGearPhotos = false
                         scope.launch {
                             val saved = repository.addGear(item)
                             selectedGearId = saved.id
                             snackbarHostState.showSnackbar("'${saved.name}' 장비가 등록되었습니다.")
                         }
                     },
-                    onDismiss = { showNewGearEditor = false },
+                    onDismiss = {
+                        showNewGearEditor = false
+                        newGearInitialPhotos = emptyList()
+                        autoRecognizeNewGearPhotos = false
+                    },
                 )
+            }
+
+            // 갤러리 공유 사진 연동 선택 다이얼로그
+            pendingShareChoicePhotos?.let { sharedList ->
+                if (!showPickExistingGearForShare) {
+                    AlertDialog(
+                        onDismissRequest = { pendingShareChoicePhotos = null },
+                        title = { Text("📷 갤러리 사진 ${sharedList.size}장 공유됨") },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    text = "공유받은 사진을 어떻게 등록할까요?",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                                Button(
+                                    onClick = {
+                                        pendingShareChoicePhotos = null
+                                        newGearInitialPhotos = sharedList
+                                        autoRecognizeNewGearPhotos = true
+                                        showNewGearEditor = true
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text("✨ 새 장비로 등록 (AI 자동 인식)")
+                                }
+                                OutlinedButton(
+                                    onClick = { showPickExistingGearForShare = true },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text("🧰 기존 장비에 사진 추가")
+                                }
+                            }
+                        },
+                        confirmButton = {},
+                        dismissButton = {
+                            TextButton(onClick = { pendingShareChoicePhotos = null }) {
+                                Text("취소")
+                            }
+                        },
+                    )
+                } else {
+                    AlertDialog(
+                        onDismissRequest = {
+                            showPickExistingGearForShare = false
+                            pendingShareChoicePhotos = null
+                        },
+                        title = { Text("사진을 추가할 장비 선택") },
+                        text = {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 360.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                items(snapshot.gears, key = { it.id }) { gear ->
+                                    val cat = snapshot.categories.find { it.id == gear.categoryId }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                showPickExistingGearForShare = false
+                                                pendingShareChoicePhotos = null
+                                                scope.launch {
+                                                    val merged = (gear.photoPaths + sharedList).distinct()
+                                                    repository.updateGear(gear.copy(photoPaths = merged))
+                                                    selectedGearId = gear.id
+                                                    snackbarHostState.showSnackbar(
+                                                        "'${gear.name}'에 사진 ${sharedList.size}장을 추가했습니다.",
+                                                    )
+                                                }
+                                            }
+                                            .padding(vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        GearPhotoBox(
+                                            photoPath = gear.photoPaths.firstOrNull(),
+                                            fallbackEmoji = cat?.emoji ?: "🧰",
+                                            modifier = Modifier.size(44.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            if (gear.brand.isNotBlank()) {
+                                                Text(
+                                                    text = gear.brand,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                            Text(
+                                                text = gear.name,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                        }
+                                    }
+                                    HorizontalDivider()
+                                }
+                            }
+                        },
+                        confirmButton = {},
+                        dismissButton = {
+                            TextButton(
+                                onClick = { showPickExistingGearForShare = false },
+                            ) {
+                                Text("이전")
+                            }
+                        },
+                    )
+                }
             }
 
             editingGear?.let { target ->
