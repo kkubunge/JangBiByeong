@@ -209,18 +209,18 @@ class GearAnalyticsTest {
 
     @Test
     fun gearSpecSearchService_localizesEnglishBrandAndParsesKoreanNameJson() {
-        assertEquals("스노우피크", GearSpecSearchService.localizeBrandFallback("Snow Peak"))
-        assertEquals("소니", GearSpecSearchService.localizeBrandFallback("Sony"))
-        assertEquals("힐레베르그", GearSpecSearchService.localizeBrandFallback("Hilleberg"))
+        assertEquals("스노우피크(Snow Peak)", GearSpecSearchService.localizeBrandFallback("Snow Peak"))
+        assertEquals("소니(Sony)", GearSpecSearchService.localizeBrandFallback("Sony"))
+        assertEquals("힐레베르그(Hilleberg)", GearSpecSearchService.localizeBrandFallback("Hilleberg"))
 
         val parsed = GearSpecSearchService.parseKoreanNameJson(
-            rawText = """{"brand":"Snow Peak","name":"랜드브리즈 프로 에어"}""",
+            rawText = """{"brand":"스노우피크(Snow Peak)","name":"랜드브리즈 프로 에어(Land Breeze Pro.air)"}""",
             fallbackName = "Land Breeze Pro.air",
             fallbackBrand = "Snow Peak",
         )
         assertNotNull(parsed)
-        assertEquals("랜드브리즈 프로 에어", parsed!!.first)
-        assertEquals("스노우피크", parsed.second)
+        assertEquals("랜드브리즈 프로 에어(Land Breeze Pro.air)", parsed!!.first)
+        assertEquals("스노우피크(Snow Peak)", parsed.second)
 
         assertEquals("🇯🇵", GearSpecSearchService.extractCountryFlagEmoji("🇯🇵 일본"))
         assertEquals("🇸🇪", GearSpecSearchService.extractCountryFlagEmoji("🇸🇪 스웨덴"))

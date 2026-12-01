@@ -176,11 +176,11 @@ fun JangBiByeongApp(
                             onBatchTranslateGearsToKorean = {
                                 runCatching {
                                     val targets = snapshot.gears.filter { g ->
-                                        val nameHasEnglishOnly = g.name.any { it in 'A'..'Z' || it in 'a'..'z' } &&
-                                            g.name.none { it in '\uAC00'..'\uD7A3' }
-                                        val brandHasEnglishOnly = g.brand.any { it in 'A'..'Z' || it in 'a'..'z' } &&
-                                            g.brand.none { it in '\uAC00'..'\uD7A3' }
-                                        nameHasEnglishOnly || brandHasEnglishOnly
+                                        val nameNeedsFormat = g.name.isNotBlank() &&
+                                            !(g.name.any { it in '\uAC00'..'\uD7A3' } && g.name.contains("("))
+                                        val brandNeedsFormat = g.brand.isNotBlank() &&
+                                            !(g.brand.any { it in '\uAC00'..'\uD7A3' } && g.brand.contains("("))
+                                        nameNeedsFormat || brandNeedsFormat
                                     }
                                     var updatedCount = 0
                                     for (gear in targets) {

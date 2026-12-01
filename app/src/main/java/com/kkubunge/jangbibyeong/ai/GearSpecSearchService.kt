@@ -381,24 +381,24 @@ class GearSpecSearchService {
         val attempts = mutableListOf<AiCallAttemptLog>()
 
         val prompt = """
-            너는 취미 장비(캠핑, 카메라, 자전거, 오디오, 커피, 키보드, 낚시, 골프 등)의 영문 브랜드명과 제품명을 한국에서 가장 자연스럽게 통용되는 한글 표기로 바꿔주는 번역기야.
-            입력된 브랜드명과 장비 모델명을 한국어 공식 유통명/통용 한글 발음으로 변환해줘.
+            너는 취미 장비(캠핑, 카메라, 자전거, 오디오, 커피, 키보드, 낚시, 골프 등)의 브랜드명과 제품명을 한국에서 통용되는 '한글(영어)' 병기 형식으로 깔끔하게 정리해 주는 도우미야.
+            입력된 브랜드명과 장비 모델명을 반드시 '한글(영어)' 형식으로 변환해줘.
 
             입력 브랜드명: "$cleanBrand"
             입력 장비명: "$cleanName"
 
             규칙:
             1. 반드시 아래 JSON 형식으로만 응답해 (부연 설명 금지):
-            {"brand": "한글 브랜드명", "name": "한글 장비 모델명"}
+            {"brand": "한글(영어) 브랜드명", "name": "한글(영어) 장비 모델명"}
             2. 예시:
-               - brand "Snow Peak" -> "스노우피크"
-               - brand "Hilleberg" -> "힐레베르그"
-               - brand "Sony" -> "소니"
-               - name "Land Breeze Pro.air Duo" -> "랜드브리즈 프로 에어 듀오"
-               - name "Allak 2" -> "알락 2"
-               - name "Chair Zero" -> "체어제로"
-               - name "FE 24-70mm F2.8 GM II" -> "FE 24-70mm F2.8 GM II" (고유 모델 코드·규격 숫자는 그대로 유지)
-            3. 입력이 비어 있는 필드는 빈 문자열("")로 반환해.
+               - brand "Snow Peak" 또는 "스노우피크" -> "스노우피크(Snow Peak)"
+               - brand "Hilleberg" 또는 "힐레베르그" -> "힐레베르그(Hilleberg)"
+               - brand "Sony" 또는 "소니" -> "소니(Sony)"
+               - name "Land Breeze Pro.air Duo" -> "랜드브리즈 프로 에어 듀오(Land Breeze Pro.air Duo)"
+               - name "Allak 2" -> "알락 2(Allak 2)"
+               - name "Chair Zero" -> "체어제로(Chair Zero)"
+               - name "FE 24-70mm F2.8 GM II" -> "FE 24-70mm F2.8 GM II" (고유 규격·모델코드뿐이어서 한글 음차가 어색한 경우 원문 유지 가능)
+            3. 이미 '한글(영어)' 형식으로 되어 있으면 그대로 유지하고, 입력이 비어 있는 필드는 빈 문자열("")로 반환해.
         """.trimIndent()
 
         val callOut = executeWithDetailedFallback(
@@ -835,7 +835,7 @@ class GearSpecSearchService {
     private fun jsonInstructionBlock(preferKoreanNames: Boolean = true): String {
         val namingRule = if (preferKoreanNames) {
             """
-            - officialName과 brand는 반드시 한국에서 공식 유통되거나 통용되는 **자연스러운 한글 표기**로 작성해줘 (예: brand="스노우피크", "소니", "힐레베르그", "헬리녹스", "시마노" / officialName="랜드브리즈 프로 에어", "알락 2", "체어제로"). 단, 모델 코드(예: SED-259, FE 24-70mm F2.8 GM II)나 숫자 규격은 필요한 경우 함께 유지해도 좋아.
+            - officialName과 brand는 반드시 **한글(영어)** 병기 형식으로 작성해줘 (예: brand="스노우피크(Snow Peak)", "소니(Sony)", "힐레베르그(Hilleberg)", "헬리녹스(Helinox)", "시마노(Shimano)" / officialName="랜드브리즈 프로 에어(Land Breeze Pro.air)", "알락 2(Allak 2)", "체어제로(Chair Zero)"). 단, 모델 코드·숫자 규격만 있는 경우(예: FE 24-70mm F2.8 GM II)는 그대로 표기해도 좋아.
             """.trimIndent()
         } else {
             """
@@ -846,8 +846,8 @@ class GearSpecSearchService {
         규칙:
         1. 반드시 아래 JSON 형식으로만 응답해 (마크다운이나 다른 부연 설명 없이 순수 JSON 객체만 출력):
         {
-          "officialName": "공식 모델명 (브랜드 제외, 예: 알락 2, 랜드브리즈 프로 에어, FE 24-70mm F2.8 GM II)",
-          "brand": "브랜드/제조사명 (예: 힐레베르그, 스노우피크, 소니, 시마노)",
+          "officialName": "한글(영어) 공식 모델명 (브랜드 제외, 예: 알락 2(Allak 2), 랜드브리즈 프로 에어(Land Breeze Pro.air))",
+          "brand": "한글(영어) 브랜드명 (예: 힐레베르그(Hilleberg), 스노우피크(Snow Peak), 소니(Sony))",
           "brandCountry": "국기 이모지 + 브랜드 본사/기원 국가명 (예: 🇸🇪 스웨덴, 🇯🇵 일본, 🇰🇷 대한민국, 🇺🇸 미국, 🇬🇧 영국, 🇩🇪 독일)",
           "categoryId": "위 목록 중 가장 알맞은 categoryId 문자열 1개",
           "subCategory": "세부 품목 분류 (예: 백패킹 텐트, 표준 줌렌즈, 전동 그라인더, 로드바이크)",
@@ -1116,9 +1116,15 @@ class GearSpecSearchService {
         fun localizeBrandFallback(rawBrand: String): String {
             val trimmed = rawBrand.trim()
             if (trimmed.isEmpty()) return trimmed
-            // 이미 한글이 포함되어 있으면 그대로 반환
-            if (trimmed.any { it in '\uAC00'..'\uD7A3' }) return trimmed
-            return BRAND_KO_MAP[trimmed.lowercase()] ?: trimmed
+            // 이미 한글과 영문이 함께 병기되어 있으면 그대로 유지
+            val hasKo = trimmed.any { it in '\uAC00'..'\uD7A3' }
+            val hasEn = trimmed.any { it in 'A'..'Z' || it in 'a'..'z' }
+            if (hasKo && hasEn) return trimmed
+            if (!hasKo) {
+                val ko = BRAND_KO_MAP[trimmed.lowercase()] ?: return trimmed
+                return if (ko.contains("(")) ko else "$ko($trimmed)"
+            }
+            return trimmed
         }
 
         internal fun parseKoreanNameJson(

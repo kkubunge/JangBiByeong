@@ -409,7 +409,7 @@ fun VaultScreen(
                             if (brandLine.isNotBlank()) {
                                 Text(
                                     text = brandLine,
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Medium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -447,7 +447,7 @@ fun VaultScreen(
                                     val usage = m?.usageCount ?: 0
                                     Text(
                                         text = "🏕️ 출격 ${usage}회",
-                                        style = MaterialTheme.typography.labelLarge,
+                                        style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.primary,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
