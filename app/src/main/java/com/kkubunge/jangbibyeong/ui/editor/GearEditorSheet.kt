@@ -200,6 +200,10 @@ fun GearEditorDialog(
     var showDebugLogDialog by remember { mutableStateOf(false) }
     var pendingAiAction by remember { mutableStateOf(PendingAiAction.NONE) }
     var tempApiKeyInput by remember { mutableStateOf(geminiApiKey) }
+    var lastAiSummary by remember { mutableStateOf<String?>(null) }
+    var lastAiPriceText by remember { mutableStateOf<String?>(null) }
+    var lastAiSpecKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var userEditedMemo by remember { mutableStateOf(false) }
 
     fun applyAiResult(info: AiGearSpecResult, fromImage: Boolean) {
         name = info.officialName
@@ -210,11 +214,18 @@ fun GearEditorDialog(
             categoryId = info.categoryId
         }
         if (info.estimatedPriceWon > 0L) {
-            if (status == GearStatus.WISHLIST && targetPriceText.isBlank()) {
-                targetPriceText = info.estimatedPriceWon.toString()
-            } else if (status != GearStatus.WISHLIST && purchasePriceText.isBlank()) {
-                purchasePriceText = info.estimatedPriceWon.toString()
+            val newPriceStr = info.estimatedPriceWon.toString()
+            if (status == GearStatus.WISHLIST && (targetPriceText.isBlank() || targetPriceText == lastAiPriceText)) {
+                targetPriceText = newPriceStr
+                lastAiPriceText = newPriceStr
+            } else if (status != GearStatus.WISHLIST && (purchasePriceText.isBlank() || purchasePriceText == lastAiPriceText)) {
+                purchasePriceText = newPriceStr
+                lastAiPriceText = newPriceStr
             }
+        }
+        // 이전 AI 검색으로 자동 입력되었던 스펙 항목은 재검색 시 깔끔하게 교체한다.
+        if (lastAiSpecKeys.isNotEmpty() && info.specs.isNotEmpty()) {
+            specs.removeAll { s -> lastAiSpecKeys.any { it.equals(s.key, ignoreCase = true) } }
         }
         info.specs.forEachIndexed { idx, incoming ->
             val existingIdx = specs.indexOfFirst {
@@ -228,8 +239,13 @@ fun GearEditorDialog(
                 specs.add(incoming)
             }
         }
-        if (info.summary.isNotBlank() && memo.isBlank()) {
+        if (info.specs.isNotEmpty()) {
+            lastAiSpecKeys = info.specs.map { it.key }.toSet()
+        }
+        // 사용자가 직접 메모를 수정하지 않았거나 이전 AI가 채워 준 메모라면 새 AI 요약으로 자동 갱신한다.
+        if (info.summary.isNotBlank() && (!userEditedMemo || memo.isBlank() || memo.trim() == lastAiSummary?.trim())) {
             memo = info.summary
+            lastAiSummary = info.summary
         }
         aiIsError = false
         val brandLabel = listOf(
@@ -1136,7 +1152,10 @@ fun GearEditorDialog(
 
                     OutlinedTextField(
                         value = memo,
-                        onValueChange = { memo = it },
+                        onValueChange = {
+                            memo = it
+                            userEditedMemo = it.isNotBlank() && it.trim() != lastAiSummary?.trim()
+                        },
                         label = { Text("장비 메모 / 총평") },
                         placeholder = { Text("장단점, 세팅 팁, 구매 배경 등을 자유롭게 기록하세요.") },
                         minLines = 3,
