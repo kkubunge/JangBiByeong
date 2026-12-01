@@ -45,6 +45,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.kkubunge.jangbibyeong.ai.GearSpecSearchService
 import com.kkubunge.jangbibyeong.domain.GearAnalytics
 import com.kkubunge.jangbibyeong.model.GearHistoryEvent
@@ -366,19 +367,20 @@ fun VaultScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         GearPhotoBox(
                             photoPath = gear.photoPaths.firstOrNull(),
                             fallbackEmoji = cat?.emoji ?: "🧰",
-                            modifier = Modifier.size(76.dp),
+                            modifier = Modifier.size(80.dp),
                         )
 
                         Column(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
+                            // 1행: 상태 배지 + 카테고리
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -396,66 +398,80 @@ fun VaultScreen(
                                 )
                             }
 
-                            val brandCountry = GearSpecSearchService.findBrandCountry(gear.specs)
-                            val brandPrefix = listOfNotNull(
+                            // 2행: 나라(국기 이모지) + 브랜드
+                            val countryFlag = GearSpecSearchService.extractCountryFlagEmoji(
+                                GearSpecSearchService.findBrandCountry(gear.specs),
+                            )
+                            val brandLine = listOfNotNull(
+                                countryFlag.takeIf { it.isNotBlank() },
                                 gear.brand.takeIf { it.isNotBlank() },
-                                brandCountry,
-                            ).joinToString(" · ")
+                            ).joinToString(" ")
+                            if (brandLine.isNotBlank()) {
+                                Text(
+                                    text = brandLine,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+
+                            // 3행: 장비명 (브랜드보다 크고 두껍게)
                             Text(
-                                text = if (brandPrefix.isNotBlank()) "[$brandPrefix] ${gear.name}" else gear.name,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
+                                text = gear.name,
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontSize = 17.sp,
+                                    lineHeight = 22.sp,
+                                ),
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
 
-                            if (gear.status == GearStatus.WISHLIST) {
-                                Text(
-                                    text = "목표 예산: ${DateMoneyUtils.formatWon(gear.targetPrice)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                            } else {
-                                val priceText = DateMoneyUtils.formatWon(m?.totalInvested ?: gear.purchasePrice)
-                                val holdText = m?.holdingDays?.let { DateMoneyUtils.formatDurationLabel(it) }
-                                Text(
-                                    text = listOfNotNull(
-                                        "투입 $priceText",
-                                        holdText?.let { "보유 $it" },
-                                    ).joinToString(" · "),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-
-                                val usage = m?.usageCount ?: 0
-                                val perUse = m?.costPerUse
-                                Text(
-                                    text = if (perUse != null) {
-                                        "🏕️ 출격 ${usage}회 (회당 ${DateMoneyUtils.formatCompactWon(perUse)})"
-                                    } else {
-                                        "🏕️ 출격 ${usage}회"
-                                    },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                            }
-                        }
-
-                        if (gear.status.isOwnedNow) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.clickable { onQuickUsageClick(gear) },
+                            // 4행: 출격 횟수(또는 위시 예산) + 맨 오른쪽 [+1 출격] 버튼
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(
-                                    text = "+1 출격",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                )
+                                if (gear.status == GearStatus.WISHLIST) {
+                                    Text(
+                                        text = "목표 예산: ${DateMoneyUtils.formatWon(gear.targetPrice)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                } else {
+                                    val usage = m?.usageCount ?: 0
+                                    Text(
+                                        text = "🏕️ 출격 ${usage}회",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+
+                                if (gear.status.isOwnedNow) {
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier.clickable { onQuickUsageClick(gear) },
+                                    ) {
+                                        Text(
+                                            text = "+1 출격",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

@@ -1002,6 +1002,60 @@ class GearSpecSearchService {
             }?.value?.takeIf { it.isNotBlank() }
         }
 
+        private val FLAG_EMOJI_REGEX = Regex("""\uD83C[\uDDE6-\uDDFF]\uD83C[\uDDE6-\uDDFF]""")
+
+        private val COUNTRY_NAME_TO_FLAG = mapOf(
+            "한국" to "🇰🇷",
+            "대한민국" to "🇰🇷",
+            "korea" to "🇰🇷",
+            "일본" to "🇯🇵",
+            "japan" to "🇯🇵",
+            "미국" to "🇺🇸",
+            "usa" to "🇺🇸",
+            "스웨덴" to "🇸🇪",
+            "sweden" to "🇸🇪",
+            "영국" to "🇬🇧",
+            "uk" to "🇬🇧",
+            "독일" to "🇩🇪",
+            "germany" to "🇩🇪",
+            "프랑스" to "🇫🇷",
+            "france" to "🇫🇷",
+            "이탈리아" to "🇮🇹",
+            "italy" to "🇮🇹",
+            "스위스" to "🇨🇭",
+            "switzerland" to "🇨🇭",
+            "캐나다" to "🇨🇦",
+            "canada" to "🇨🇦",
+            "중국" to "🇨🇳",
+            "china" to "🇨🇳",
+            "대만" to "🇹🇼",
+            "taiwan" to "🇹🇼",
+            "노르웨이" to "🇳🇴",
+            "norway" to "🇳🇴",
+            "덴마크" to "🇩🇰",
+            "denmark" to "🇩🇰",
+            "호주" to "🇦🇺",
+            "australia" to "🇦🇺",
+            "네덜란드" to "🇳🇱",
+            "netherlands" to "🇳🇱",
+            "오스트리아" to "🇦🇹",
+            "스페인" to "🇪🇸",
+            "핀란드" to "🇫🇮",
+        )
+
+        /**
+         * "🇯🇵 일본", "🇸🇪 스웨덴", "대한민국" 등에서 국기 이모지만 추출해 반환한다.
+         */
+        fun extractCountryFlagEmoji(rawCountry: String?): String {
+            val trimmed = rawCountry?.trim().orEmpty()
+            if (trimmed.isEmpty()) return ""
+            FLAG_EMOJI_REGEX.find(trimmed)?.value?.let { return it }
+            val lower = trimmed.lowercase()
+            return COUNTRY_NAME_TO_FLAG.entries.firstOrNull { (k, _) ->
+                lower.contains(k)
+            }?.value.orEmpty()
+        }
+
         private val BRAND_KO_MAP = mapOf(
             "snow peak" to "스노우피크",
             "snowpeak" to "스노우피크",

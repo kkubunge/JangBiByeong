@@ -221,5 +221,9 @@ class GearAnalyticsTest {
         assertNotNull(parsed)
         assertEquals("랜드브리즈 프로 에어", parsed!!.first)
         assertEquals("스노우피크", parsed.second)
+
+        assertEquals("🇯🇵", GearSpecSearchService.extractCountryFlagEmoji("🇯🇵 일본"))
+        assertEquals("🇸🇪", GearSpecSearchService.extractCountryFlagEmoji("🇸🇪 스웨덴"))
+        assertEquals("🇰🇷", GearSpecSearchService.extractCountryFlagEmoji("대한민국"))
     }
 }
