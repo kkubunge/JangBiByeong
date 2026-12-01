@@ -4,7 +4,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,6 +38,7 @@ import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -53,6 +56,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -62,12 +67,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.zIndex
 import com.kkubunge.jangbibyeong.ai.AiDebugLogger
 import com.kkubunge.jangbibyeong.ai.AiGearSpecResult
 import com.kkubunge.jangbibyeong.ai.GearSpecSearchService
@@ -89,6 +100,7 @@ private enum class PendingAiAction {
     NONE,
     TEXT_SEARCH,
     IMAGE_SEARCH,
+    TRANSLATE_KO,
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -97,12 +109,15 @@ fun GearEditorDialog(
     initialGear: GearItem?,
     categories: List<HobbyCategory>,
     geminiApiKey: String,
+    preferKoreanNames: Boolean = true,
     onSaveApiKey: (String) -> Unit,
     defaultStatus: GearStatus = GearStatus.ACTIVE,
     onSave: (GearItem) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val aiService = remember { GearSpecSearchService() }
 
@@ -169,6 +184,8 @@ fun GearEditorDialog(
             addAll(initialGear?.photoPaths.orEmpty())
         }
     }
+    var draggingPhotoPath by remember { mutableStateOf<String?>(null) }
+    var dragOffsetX by remember { mutableFloatStateOf(0f) }
     var tempCameraFile by remember { mutableStateOf<File?>(null) }
     var validationError by remember { mutableStateOf<String?>(null) }
 
@@ -250,6 +267,7 @@ fun GearEditorDialog(
                 brandHint = brand,
                 categories = categories,
                 apiKey = activeKey,
+                preferKoreanNames = preferKoreanNames,
             )
             isSearchingAi = false
             result.fold(
@@ -257,6 +275,55 @@ fun GearEditorDialog(
                 onFailure = { err ->
                     aiIsError = true
                     aiFeedbackMessage = err.message ?: "AI 스펙 검색에 실패했습니다."
+                },
+            )
+        }
+    }
+
+    fun triggerTranslateToKorean(activeKey: String) {
+        if (name.isBlank() && brand.isBlank()) {
+            aiIsError = true
+            aiFeedbackMessage = "한글로 변환할 장비 모델명이나 브랜드명을 먼저 입력해 주세요."
+            return
+        }
+        if (isSearchingAi) return
+
+        // API 키가 없을 때는 내장 브랜드 사전으로 1차 변환을 시도하고, 제품명 번역이 필요하면 키 입력 안내
+        val localBrand = GearSpecSearchService.localizeBrandFallback(brand)
+        if (activeKey.isBlank()) {
+            if (localBrand != brand) {
+                brand = localBrand
+                aiIsError = false
+                aiFeedbackMessage = "✅ 브랜드명을 '$localBrand'(으)로 한글 변환했습니다. 제품명까지 변환하려면 Gemini API 키를 등록해 주세요."
+                return
+            }
+            tempApiKeyInput = ""
+            pendingAiAction = PendingAiAction.TRANSLATE_KO
+            showApiKeyPrompt = true
+            return
+        }
+
+        isSearchingAi = true
+        aiIsError = false
+        aiFeedbackMessage = "🇰🇷 장비명과 브랜드명을 자연스러운 한글로 변환하고 있습니다..."
+
+        scope.launch {
+            val result = aiService.translateGearNameToKorean(
+                gearName = name,
+                brandName = brand,
+                apiKey = activeKey,
+            )
+            isSearchingAi = false
+            result.fold(
+                onSuccess = { (koName, koBrand) ->
+                    if (koName.isNotBlank()) name = koName
+                    if (koBrand.isNotBlank()) brand = koBrand
+                    aiIsError = false
+                    aiFeedbackMessage = "✅ 한글 표기로 변환했습니다: ${listOf(brand, name).filter { it.isNotBlank() }.joinToString(" · ")}"
+                },
+                onFailure = { err ->
+                    aiIsError = true
+                    aiFeedbackMessage = err.message ?: "한글 변환에 실패했습니다."
                 },
             )
         }
@@ -296,6 +363,7 @@ fun GearEditorDialog(
                 nameHint = name,
                 categories = categories,
                 apiKey = activeKey,
+                preferKoreanNames = preferKoreanNames,
             )
             isSearchingAi = false
             result.fold(
@@ -493,35 +561,140 @@ fun GearEditorDialog(
                     }
 
                     if (photoPaths.isNotEmpty()) {
+                        val photoStepPx = with(density) { (96.dp + 10.dp).toPx() }
+                        val highlightColor = MaterialTheme.colorScheme.primary
+
+                        if (photoPaths.size > 1) {
+                            Text(
+                                text = "💡 사진을 길게 눌러 좌/우로 드래그하면 순서를 바꿀 수 있습니다 (1번이 대표 사진)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+
                         Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(
+                                    state = rememberScrollState(),
+                                    enabled = draggingPhotoPath == null,
+                                )
+                                .padding(vertical = 4.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             photoPaths.forEachIndexed { idx, path ->
-                                Box(modifier = Modifier.size(96.dp)) {
-                                    GearPhotoBox(
-                                        photoPath = path,
-                                        fallbackEmoji = "📷",
+                                key(path) {
+                                    val isDragging = draggingPhotoPath == path
+                                    Box(
                                         modifier = Modifier
-                                            .fillMaxSize()
-                                            .clickable(enabled = !isSearchingAi) {
-                                                triggerAiPhotoRecognition(geminiApiKey, path)
+                                            .size(96.dp)
+                                            .zIndex(if (isDragging) 10f else 0f)
+                                            .graphicsLayer {
+                                                if (isDragging) {
+                                                    translationX = dragOffsetX
+                                                    scaleX = 1.08f
+                                                    scaleY = 1.08f
+                                                    shadowElevation = 12f
+                                                }
+                                            }
+                                            .then(
+                                                if (isDragging) {
+                                                    Modifier.border(
+                                                        width = 2.5.dp,
+                                                        color = highlightColor,
+                                                        shape = RoundedCornerShape(14.dp),
+                                                    )
+                                                } else {
+                                                    Modifier
+                                                },
+                                            )
+                                            .pointerInput(path) {
+                                                detectDragGesturesAfterLongPress(
+                                                    onDragStart = {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        draggingPhotoPath = path
+                                                        dragOffsetX = 0f
+                                                    },
+                                                    onDragEnd = {
+                                                        draggingPhotoPath = null
+                                                        dragOffsetX = 0f
+                                                    },
+                                                    onDragCancel = {
+                                                        draggingPhotoPath = null
+                                                        dragOffsetX = 0f
+                                                    },
+                                                    onDrag = { change, dragAmount ->
+                                                        change.consume()
+                                                        dragOffsetX += dragAmount.x
+                                                        val currentIndex = photoPaths.indexOf(path)
+                                                        if (currentIndex >= 0) {
+                                                            if (dragOffsetX > photoStepPx * 0.55f && currentIndex < photoPaths.lastIndex) {
+                                                                val moved = photoPaths.removeAt(currentIndex)
+                                                                photoPaths.add(currentIndex + 1, moved)
+                                                                dragOffsetX -= photoStepPx
+                                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            } else if (dragOffsetX < -photoStepPx * 0.55f && currentIndex > 0) {
+                                                                val moved = photoPaths.removeAt(currentIndex)
+                                                                photoPaths.add(currentIndex - 1, moved)
+                                                                dragOffsetX += photoStepPx
+                                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            }
+                                                        }
+                                                    },
+                                                )
                                             },
-                                    )
-                                    IconButton(
-                                        onClick = { photoPaths.removeAt(idx) },
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .padding(4.dp)
-                                            .size(24.dp)
-                                            .background(Color.Black.copy(alpha = 0.65f), CircleShape),
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Close,
-                                            contentDescription = "사진 삭제",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(14.dp),
+                                        GearPhotoBox(
+                                            photoPath = path,
+                                            fallbackEmoji = "📷",
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .clickable(enabled = !isSearchingAi && draggingPhotoPath == null) {
+                                                    triggerAiPhotoRecognition(geminiApiKey, path)
+                                                },
                                         )
+                                        // 1번 대표 사진 배지 / 순번 배지
+                                        Surface(
+                                            color = if (idx == 0) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                Color.Black.copy(alpha = 0.65f)
+                                            },
+                                            shape = RoundedCornerShape(6.dp),
+                                            modifier = Modifier
+                                                .align(Alignment.TopStart)
+                                                .padding(4.dp),
+                                        ) {
+                                            Text(
+                                                text = if (idx == 0) "대표" else "${idx + 1}",
+                                                color = if (idx == 0) {
+                                                    MaterialTheme.colorScheme.onPrimary
+                                                } else {
+                                                    Color.White
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                val removeIdx = photoPaths.indexOf(path)
+                                                if (removeIdx >= 0) photoPaths.removeAt(removeIdx)
+                                            },
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(4.dp)
+                                                .size(24.dp)
+                                                .background(Color.Black.copy(alpha = 0.65f), CircleShape),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = "사진 삭제",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -576,22 +749,36 @@ fun GearEditorDialog(
                         modifier = Modifier.fillMaxWidth(),
                     )
 
-                    FilledTonalButton(
-                        onClick = { triggerAiTextSearch(geminiApiKey) },
-                        enabled = !isSearchingAi,
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        if (isSearchingAi) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Google AI 검색 진행 중...")
-                        } else {
-                            Icon(imageVector = Icons.Default.AutoAwesome, contentDescription = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("장비 이름으로 기본 스펙 · 브랜드 국가 · 시세 자동 채우기")
+                        FilledTonalButton(
+                            onClick = { triggerAiTextSearch(geminiApiKey) },
+                            enabled = !isSearchingAi,
+                            modifier = Modifier.weight(1.4f),
+                        ) {
+                            if (isSearchingAi) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("AI 검색 중...")
+                            } else {
+                                Icon(imageVector = Icons.Default.AutoAwesome, contentDescription = null)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("스펙 자동 채우기")
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = { triggerTranslateToKorean(geminiApiKey) },
+                            enabled = !isSearchingAi && (name.isNotBlank() || brand.isNotBlank()),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(imageVector = Icons.Default.Translate, contentDescription = null)
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("한글로 변환")
                         }
                     }
 
@@ -979,6 +1166,8 @@ fun GearEditorDialog(
                         when (pendingAiAction) {
                             PendingAiAction.IMAGE_SEARCH ->
                                 triggerAiPhotoRecognition(cleaned, photoPaths.lastOrNull())
+                            PendingAiAction.TRANSLATE_KO ->
+                                triggerTranslateToKorean(cleaned)
                             PendingAiAction.TEXT_SEARCH, PendingAiAction.NONE ->
                                 if (photoPaths.isNotEmpty() && name.isBlank()) {
                                     triggerAiPhotoRecognition(cleaned, photoPaths.lastOrNull())

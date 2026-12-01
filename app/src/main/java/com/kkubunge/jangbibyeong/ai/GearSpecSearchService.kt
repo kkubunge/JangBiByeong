@@ -138,6 +138,7 @@ class GearSpecSearchService {
         brandHint: String = "",
         categories: List<HobbyCategory> = HobbyCategory.defaults(),
         apiKey: String,
+        preferKoreanNames: Boolean = true,
     ): Result<AiGearSpecResult> = withContext(Dispatchers.IO) {
         val startedAt = System.currentTimeMillis()
         val cleanKey = AiDebugLogger.sanitizeApiKey(apiKey)
@@ -162,7 +163,7 @@ class GearSpecSearchService {
             검색 대상 장비: "$fullTarget"
             선택 가능한 categoryId 목록: [$categoryGuide]
 
-            ${jsonInstructionBlock()}
+            ${jsonInstructionBlock(preferKoreanNames)}
         """.trimIndent()
 
         val callOut = executeWithDetailedFallback(
@@ -192,7 +193,12 @@ class GearSpecSearchService {
             return@withContext Result.failure(IllegalStateException(reason))
         }
 
-        val parsed = parseGearSpecJson(callOut.rawText, cleanQuery, categories)
+        val parsed = parseGearSpecJson(
+            rawText = callOut.rawText,
+            fallbackName = cleanQuery,
+            categories = categories,
+            preferKoreanNames = preferKoreanNames,
+        )
         if (parsed == null) {
             val parseErr = "AI 응답은 수신했으나 JSON 스펙 파싱에 실패했습니다. (모델: ${callOut.modelLabel}) [디버그 로그]에서 수신 원문을 확인하세요."
             AiDebugLogger.record(
@@ -240,6 +246,7 @@ class GearSpecSearchService {
         nameHint: String = "",
         categories: List<HobbyCategory> = HobbyCategory.defaults(),
         apiKey: String,
+        preferKoreanNames: Boolean = true,
     ): Result<AiGearSpecResult> = withContext(Dispatchers.IO) {
         val startedAt = System.currentTimeMillis()
         val cleanKey = AiDebugLogger.sanitizeApiKey(apiKey)
@@ -269,7 +276,7 @@ class GearSpecSearchService {
 
             선택 가능한 categoryId 목록: [$categoryGuide]
 
-            ${jsonInstructionBlock()}
+            ${jsonInstructionBlock(preferKoreanNames)}
         """.trimIndent()
 
         val callOut = executeWithDetailedFallback(
@@ -299,7 +306,12 @@ class GearSpecSearchService {
             return@withContext Result.failure(IllegalStateException(reason))
         }
 
-        val parsed = parseGearSpecJson(callOut.rawText, nameHint.ifBlank { "인식된 장비" }, categories)
+        val parsed = parseGearSpecJson(
+            rawText = callOut.rawText,
+            fallbackName = nameHint.ifBlank { "인식된 장비" },
+            categories = categories,
+            preferKoreanNames = preferKoreanNames,
+        )
         if (parsed == null) {
             val parseErr = "사진 분석 응답은 수신했으나 JSON 스펙 파싱에 실패했습니다. (모델: ${callOut.modelLabel}) [디버그 로그]에서 원문을 확인하세요."
             AiDebugLogger.record(
@@ -337,6 +349,127 @@ class GearSpecSearchService {
             ),
         )
         Result.success(finalResult)
+    }
+
+    /**
+     * 영문으로 적힌 장비 모델명과 브랜드명을 한국에서 통용되는 자연스러운 한글 명칭으로 변환한다.
+     * API 키가 없으면 내장 유명 브랜드 한글 사전으로 1차 변환을 수행한다.
+     */
+    suspend fun translateGearNameToKorean(
+        gearName: String,
+        brandName: String,
+        apiKey: String,
+    ): Result<Pair<String, String>> = withContext(Dispatchers.IO) {
+        val cleanName = gearName.trim()
+        val cleanBrand = brandName.trim()
+        if (cleanName.isBlank() && cleanBrand.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("변환할 장비 이름이나 브랜드명을 입력해 주세요."))
+        }
+
+        val cleanKey = AiDebugLogger.sanitizeApiKey(apiKey)
+        if (cleanKey.isEmpty()) {
+            val fallbackBrand = localizeBrandFallback(cleanBrand)
+            return@withContext if (fallbackBrand != cleanBrand) {
+                Result.success(cleanName to fallbackBrand)
+            } else {
+                Result.failure(IllegalArgumentException("제품명까지 한글로 변환하려면 Gemini API 키를 입력해 주세요."))
+            }
+        }
+
+        val startedAt = System.currentTimeMillis()
+        val maskedKey = AiDebugLogger.maskApiKey(cleanKey)
+        val attempts = mutableListOf<AiCallAttemptLog>()
+
+        val prompt = """
+            너는 취미 장비(캠핑, 카메라, 자전거, 오디오, 커피, 키보드, 낚시, 골프 등)의 영문 브랜드명과 제품명을 한국에서 가장 자연스럽게 통용되는 한글 표기로 바꿔주는 번역기야.
+            입력된 브랜드명과 장비 모델명을 한국어 공식 유통명/통용 한글 발음으로 변환해줘.
+
+            입력 브랜드명: "$cleanBrand"
+            입력 장비명: "$cleanName"
+
+            규칙:
+            1. 반드시 아래 JSON 형식으로만 응답해 (부연 설명 금지):
+            {"brand": "한글 브랜드명", "name": "한글 장비 모델명"}
+            2. 예시:
+               - brand "Snow Peak" -> "스노우피크"
+               - brand "Hilleberg" -> "힐레베르그"
+               - brand "Sony" -> "소니"
+               - name "Land Breeze Pro.air Duo" -> "랜드브리즈 프로 에어 듀오"
+               - name "Allak 2" -> "알락 2"
+               - name "Chair Zero" -> "체어제로"
+               - name "FE 24-70mm F2.8 GM II" -> "FE 24-70mm F2.8 GM II" (고유 모델 코드·규격 숫자는 그대로 유지)
+            3. 입력이 비어 있는 필드는 빈 문자열("")로 반환해.
+        """.trimIndent()
+
+        val callOut = executeWithDetailedFallback(
+            prompt = prompt,
+            base64Jpeg = null,
+            apiKey = cleanKey,
+            preferGoogleSearch = false,
+            attempts = attempts,
+        )
+
+        val totalElapsed = System.currentTimeMillis() - startedAt
+        if (callOut == null) {
+            val fallbackBrand = localizeBrandFallback(cleanBrand)
+            val reason = summarizeFailureReason(attempts)
+            AiDebugLogger.record(
+                AiDebugLogEntry(
+                    id = UUID.randomUUID().toString(),
+                    timestamp = AiDebugLogger.nowTimestamp(),
+                    actionTitle = "장비명·브랜드 한글 변환",
+                    querySummary = "$cleanBrand / $cleanName",
+                    maskedKeyInfo = maskedKey,
+                    success = false,
+                    totalElapsedMs = totalElapsed,
+                    finalDiagnosticMessage = reason,
+                    attempts = attempts,
+                ),
+            )
+            return@withContext if (fallbackBrand != cleanBrand) {
+                Result.success(cleanName to fallbackBrand)
+            } else {
+                Result.failure(IllegalStateException(reason))
+            }
+        }
+
+        val parsed = parseKoreanNameJson(callOut.rawText, cleanName, cleanBrand)
+        if (parsed == null) {
+            val err = "한글 변환 응답을 해석하지 못했습니다."
+            AiDebugLogger.record(
+                AiDebugLogEntry(
+                    id = UUID.randomUUID().toString(),
+                    timestamp = AiDebugLogger.nowTimestamp(),
+                    actionTitle = "장비명·브랜드 한글 변환",
+                    querySummary = "$cleanBrand / $cleanName",
+                    maskedKeyInfo = maskedKey,
+                    success = false,
+                    succeededModel = callOut.modelLabel,
+                    totalElapsedMs = totalElapsed,
+                    finalDiagnosticMessage = err,
+                    attempts = attempts,
+                    rawResponsePreview = callOut.rawText,
+                ),
+            )
+            return@withContext Result.failure(IllegalStateException(err))
+        }
+
+        AiDebugLogger.record(
+            AiDebugLogEntry(
+                id = UUID.randomUUID().toString(),
+                timestamp = AiDebugLogger.nowTimestamp(),
+                actionTitle = "장비명·브랜드 한글 변환",
+                querySummary = "$cleanBrand / $cleanName",
+                maskedKeyInfo = maskedKey,
+                success = true,
+                succeededModel = callOut.modelLabel,
+                totalElapsedMs = totalElapsed,
+                finalDiagnosticMessage = "변환 완료: [${parsed.second}] ${parsed.first}",
+                attempts = attempts,
+                rawResponsePreview = callOut.rawText,
+            ),
+        )
+        Result.success(parsed)
     }
 
     private data class SuccessfulCallOutput(
@@ -699,12 +832,22 @@ class GearSpecSearchService {
         return "❌ 모든 후보 모델(${attempts.size}회) 호출 실패 — 마지막 응답 [${last.modelAndMode}: HTTP ${last.httpCode}] ${last.detailOrError}"
     }
 
-    private fun jsonInstructionBlock(): String = """
+    private fun jsonInstructionBlock(preferKoreanNames: Boolean = true): String {
+        val namingRule = if (preferKoreanNames) {
+            """
+            - officialName과 brand는 반드시 한국에서 공식 유통되거나 통용되는 **자연스러운 한글 표기**로 작성해줘 (예: brand="스노우피크", "소니", "힐레베르그", "헬리녹스", "시마노" / officialName="랜드브리즈 프로 에어", "알락 2", "체어제로"). 단, 모델 코드(예: SED-259, FE 24-70mm F2.8 GM II)나 숫자 규격은 필요한 경우 함께 유지해도 좋아.
+            """.trimIndent()
+        } else {
+            """
+            - officialName과 brand는 공식 모델명/브랜드명으로 작성해줘.
+            """.trimIndent()
+        }
+        return """
         규칙:
         1. 반드시 아래 JSON 형식으로만 응답해 (마크다운이나 다른 부연 설명 없이 순수 JSON 객체만 출력):
         {
-          "officialName": "공식 모델명 (브랜드 제외, 예: 알락 2 (Allak 2), FE 24-70mm F2.8 GM II)",
-          "brand": "브랜드/제조사명 (예: 힐레베르그, Sony, 시마노)",
+          "officialName": "공식 모델명 (브랜드 제외, 예: 알락 2, 랜드브리즈 프로 에어, FE 24-70mm F2.8 GM II)",
+          "brand": "브랜드/제조사명 (예: 힐레베르그, 스노우피크, 소니, 시마노)",
           "brandCountry": "국기 이모지 + 브랜드 본사/기원 국가명 (예: 🇸🇪 스웨덴, 🇯🇵 일본, 🇰🇷 대한민국, 🇺🇸 미국, 🇬🇧 영국, 🇩🇪 독일)",
           "categoryId": "위 목록 중 가장 알맞은 categoryId 문자열 1개",
           "subCategory": "세부 품목 분류 (예: 백패킹 텐트, 표준 줌렌즈, 전동 그라인더, 로드바이크)",
@@ -717,9 +860,11 @@ class GearSpecSearchService {
           ],
           "summary": "이 장비의 핵심 특징과 포지션을 1~2문장으로 요약"
         }
+        $namingRule
         2. specs 배열의 첫 번째 항목에는 반드시 {"key": "브랜드 국가", "value": "국기이모지 국가명"}을 포함하고, 이어서 해당 장비 품목에서 가장 중요한 실제 스펙(무게, 크기/치수, 재질/소재, 용량, 마운트/규격, 출력/배터리 등)을 총 5~9개 항목으로 구체적인 수치와 단위를 포함해 작성해줘.
         3. estimatedPriceWon은 한국 원화(KRW) 기준 신품 출시가 또는 대표 시세를 정수(숫자)로 적고, 알 수 없으면 0으로 적어줘.
     """.trimIndent()
+    }
 
     internal fun buildRequestBody(
         prompt: String,
@@ -857,10 +1002,94 @@ class GearSpecSearchService {
             }?.value?.takeIf { it.isNotBlank() }
         }
 
+        private val BRAND_KO_MAP = mapOf(
+            "snow peak" to "스노우피크",
+            "snowpeak" to "스노우피크",
+            "hilleberg" to "힐레베르그",
+            "helinox" to "헬리녹스",
+            "coleman" to "콜맨",
+            "nordisk" to "노르디스크",
+            "msr" to "엠에스알(MSR)",
+            "nemo" to "니모",
+            "big agnes" to "빅아그네스",
+            "therm-a-rest" to "써머레스트",
+            "montbell" to "몽벨",
+            "mont-bell" to "몽벨",
+            "patagonia" to "파타고니아",
+            "arc'teryx" to "아크테릭스",
+            "arcteryx" to "아크테릭스",
+            "fjallraven" to "피엘라벤",
+            "zpacks" to "지팩스",
+            "stanley" to "스탠리",
+            "yeti" to "예티",
+            "sony" to "소니",
+            "canon" to "캐논",
+            "nikon" to "니콘",
+            "fujifilm" to "후지필름",
+            "leica" to "라이카",
+            "sigma" to "시그마",
+            "tamron" to "탐론",
+            "dji" to "디제이아이(DJI)",
+            "gopro" to "고프로",
+            "shimano" to "시마노",
+            "sram" to "스램",
+            "brompton" to "브롬톤",
+            "specialized" to "스페셜라이즈드",
+            "trek" to "트렉",
+            "cannondale" to "캐논데일",
+            "garmin" to "가민",
+            "niche" to "니체",
+            "fellow" to "펠로우",
+            "breville" to "브레빌",
+            "la marzocco" to "라마르조꼬",
+            "comandante" to "코만단테",
+            "timemore" to "타임모어",
+            "hario" to "하리오",
+            "bose" to "보스",
+            "sennheiser" to "젠하이저",
+            "apple" to "애플",
+            "shure" to "슈어",
+            "daiwa" to "다이와",
+            "titleist" to "타이틀리스트",
+            "taylormade" to "테일러메이드",
+            "callaway" to "캘러웨이",
+            "ping" to "핑",
+            "keychron" to "키크론",
+            "logitech" to "로지텍",
+            "mode designs" to "모드 디자인",
+        )
+
+        fun localizeBrandFallback(rawBrand: String): String {
+            val trimmed = rawBrand.trim()
+            if (trimmed.isEmpty()) return trimmed
+            // 이미 한글이 포함되어 있으면 그대로 반환
+            if (trimmed.any { it in '\uAC00'..'\uD7A3' }) return trimmed
+            return BRAND_KO_MAP[trimmed.lowercase()] ?: trimmed
+        }
+
+        internal fun parseKoreanNameJson(
+            rawText: String,
+            fallbackName: String,
+            fallbackBrand: String,
+        ): Pair<String, String>? {
+            val trimmed = rawText.trim()
+            val start = trimmed.indexOf('{')
+            val end = trimmed.lastIndexOf('}')
+            if (start < 0 || end <= start) return null
+            return runCatching {
+                val parser = Json { ignoreUnknownKeys = true }
+                val obj = parser.parseToJsonElement(trimmed.substring(start, end + 1)).jsonObject
+                val koName = obj["name"]?.jsonPrimitive?.content?.trim().orEmpty().ifBlank { fallbackName }
+                val koBrandRaw = obj["brand"]?.jsonPrimitive?.content?.trim().orEmpty().ifBlank { fallbackBrand }
+                koName to localizeBrandFallback(koBrandRaw)
+            }.getOrNull()
+        }
+
         internal fun parseGearSpecJson(
             rawText: String,
             fallbackName: String,
             categories: List<HobbyCategory> = HobbyCategory.defaults(),
+            preferKoreanNames: Boolean = true,
         ): AiGearSpecResult? {
             val trimmed = rawText.trim()
             val start = trimmed.indexOf('{')
@@ -873,7 +1102,8 @@ class GearSpecSearchService {
 
                 val officialName = obj["officialName"]?.jsonPrimitive?.content?.trim()
                     .takeUnless { it.isNullOrBlank() } ?: fallbackName
-                val brand = obj["brand"]?.jsonPrimitive?.content?.trim().orEmpty()
+                val rawBrand = obj["brand"]?.jsonPrimitive?.content?.trim().orEmpty()
+                val brand = if (preferKoreanNames) localizeBrandFallback(rawBrand) else rawBrand
                 val rawBrandCountry = obj["brandCountry"]?.jsonPrimitive?.content?.trim().orEmpty()
                 val rawCatId = obj["categoryId"]?.jsonPrimitive?.content?.trim().orEmpty()
                 val validCatId = categories.firstOrNull { it.id.equals(rawCatId, ignoreCase = true) }?.id

@@ -128,6 +128,7 @@ data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val skippedUpdateVersionCode: Int = 0,
     val geminiApiKey: String = "",
+    val preferKoreanGearNames: Boolean = true,
 )
 
 @Serializable

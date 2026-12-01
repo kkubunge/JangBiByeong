@@ -75,12 +75,14 @@ import java.io.OutputStream
 fun SettingsScreen(
     settings: AppSettings,
     categories: List<HobbyCategory>,
+    gearsCount: Int,
     updateState: UpdateUiState,
     onCheckUpdate: () -> Unit,
     onStartUpdate: (RemoteVersionInfo) -> Unit,
     onRetryInstall: (RemoteVersionInfo, String) -> Unit,
     onOpenPermissionSettings: () -> Unit,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
+    onBatchTranslateGearsToKorean: suspend () -> Result<Int>,
     onAddCategory: (name: String, emoji: String) -> Unit,
     onDeleteCategory: (String) -> Unit,
     onExportBackup: suspend (OutputStream) -> Result<Int>,
@@ -98,6 +100,7 @@ fun SettingsScreen(
     var showApiKey by remember { mutableStateOf(false) }
     var showAiDebugLogDialog by remember { mutableStateOf(false) }
     var isTestingApiKey by remember { mutableStateOf(false) }
+    var isBatchTranslating by remember { mutableStateOf(false) }
     var apiTestResultMessage by remember { mutableStateOf<String?>(null) }
     var apiTestIsError by remember { mutableStateOf(false) }
     val aiLogs by AiDebugLogger.logs.collectAsState()
@@ -493,6 +496,70 @@ fun SettingsScreen(
                             },
                         ) {
                             Text("📋 최근 AI 디버그 로그 전체 클립보드 복사")
+                        }
+                    }
+
+                    HorizontalDivider()
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "장비명 · 브랜드 한글 우선 표시",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = "AI 스펙 검색 및 사진 인식 시 브랜드와 제품명을 자연스러운 한글 표기로 가져옵니다.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = settings.preferKoreanGearNames,
+                            onCheckedChange = { checked ->
+                                onUpdateSettings { it.copy(preferKoreanGearNames = checked) }
+                            },
+                        )
+                    }
+
+                    if (gearsCount > 0) {
+                        OutlinedButton(
+                            enabled = !isBatchTranslating,
+                            onClick = {
+                                isBatchTranslating = true
+                                scope.launch {
+                                    val res = onBatchTranslateGearsToKorean()
+                                    isBatchTranslating = false
+                                    res.fold(
+                                        onSuccess = { count ->
+                                            if (count > 0) {
+                                                onShowMessage("영문 장비 ${count}점의 브랜드/장비명을 한글로 변환했습니다.")
+                                            } else {
+                                                onShowMessage("변환할 영문 장비명·브랜드가 없거나 이미 한글로 되어 있습니다.")
+                                            }
+                                        },
+                                        onFailure = { err ->
+                                            onShowMessage("일괄 한글 변환 실패: ${err.message}")
+                                        },
+                                    )
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            if (isBatchTranslating) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("등록된 영문 장비명·브랜드 한글 변환 중...")
+                            } else {
+                                Text("🇰🇷 기존 등록된 영문 장비명 · 브랜드 일괄 한글 변환")
+                            }
                         }
                     }
                 }

@@ -30,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import com.kkubunge.jangbibyeong.ai.GearSpecSearchService
 import com.kkubunge.jangbibyeong.data.GearRepository
 import com.kkubunge.jangbibyeong.model.GearItem
 import com.kkubunge.jangbibyeong.model.HistoryEventType
@@ -63,6 +64,7 @@ fun JangBiByeongApp(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val aiService = remember { GearSpecSearchService() }
 
     val snapshot by repository.snapshot.collectAsState()
     val updateState by updater.state.collectAsState()
@@ -162,6 +164,7 @@ fun JangBiByeongApp(
                         MainTab.SETTINGS -> SettingsScreen(
                             settings = snapshot.settings,
                             categories = snapshot.categories,
+                            gearsCount = snapshot.gears.size,
                             updateState = updateState,
                             onCheckUpdate = { updater.checkForUpdate(silentIfUpToDate = false) },
                             onStartUpdate = { info -> updater.startDownloadAndInstall(info) },
@@ -169,6 +172,37 @@ fun JangBiByeongApp(
                             onOpenPermissionSettings = { updater.openUnknownSourcesSettings(context) },
                             onUpdateSettings = { transform ->
                                 scope.launch { repository.updateSettings(transform) }
+                            },
+                            onBatchTranslateGearsToKorean = {
+                                runCatching {
+                                    val targets = snapshot.gears.filter { g ->
+                                        val nameHasEnglishOnly = g.name.any { it in 'A'..'Z' || it in 'a'..'z' } &&
+                                            g.name.none { it in '\uAC00'..'\uD7A3' }
+                                        val brandHasEnglishOnly = g.brand.any { it in 'A'..'Z' || it in 'a'..'z' } &&
+                                            g.brand.none { it in '\uAC00'..'\uD7A3' }
+                                        nameHasEnglishOnly || brandHasEnglishOnly
+                                    }
+                                    var updatedCount = 0
+                                    for (gear in targets) {
+                                        val res = aiService.translateGearNameToKorean(
+                                            gearName = gear.name,
+                                            brandName = gear.brand,
+                                            apiKey = snapshot.settings.geminiApiKey,
+                                        )
+                                        res.getOrNull()?.let { (koName, koBrand) ->
+                                            if (koName != gear.name || koBrand != gear.brand) {
+                                                repository.updateGear(
+                                                    gear.copy(
+                                                        name = koName.ifBlank { gear.name },
+                                                        brand = koBrand.ifBlank { gear.brand },
+                                                    ),
+                                                )
+                                                updatedCount++
+                                            }
+                                        }
+                                    }
+                                    updatedCount
+                                }
                             },
                             onAddCategory = { name, emoji ->
                                 scope.launch { repository.addCategory(name, emoji) }
@@ -242,6 +276,7 @@ fun JangBiByeongApp(
                     initialGear = null,
                     categories = snapshot.categories,
                     geminiApiKey = snapshot.settings.geminiApiKey,
+                    preferKoreanNames = snapshot.settings.preferKoreanGearNames,
                     onSaveApiKey = { newKey ->
                         scope.launch {
                             repository.updateSettings { it.copy(geminiApiKey = newKey) }
@@ -264,6 +299,7 @@ fun JangBiByeongApp(
                     initialGear = target,
                     categories = snapshot.categories,
                     geminiApiKey = snapshot.settings.geminiApiKey,
+                    preferKoreanNames = snapshot.settings.preferKoreanGearNames,
                     onSaveApiKey = { newKey ->
                         scope.launch {
                             repository.updateSettings { it.copy(geminiApiKey = newKey) }

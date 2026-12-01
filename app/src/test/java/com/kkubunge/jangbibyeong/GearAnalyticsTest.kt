@@ -206,4 +206,20 @@ class GearAnalyticsTest {
         val masked = AiDebugLogger.maskApiKey(dirtyKey)
         assertTrue(masked.startsWith("AIzaSy...7890"))
     }
+
+    @Test
+    fun gearSpecSearchService_localizesEnglishBrandAndParsesKoreanNameJson() {
+        assertEquals("스노우피크", GearSpecSearchService.localizeBrandFallback("Snow Peak"))
+        assertEquals("소니", GearSpecSearchService.localizeBrandFallback("Sony"))
+        assertEquals("힐레베르그", GearSpecSearchService.localizeBrandFallback("Hilleberg"))
+
+        val parsed = GearSpecSearchService.parseKoreanNameJson(
+            rawText = """{"brand":"Snow Peak","name":"랜드브리즈 프로 에어"}""",
+            fallbackName = "Land Breeze Pro.air",
+            fallbackBrand = "Snow Peak",
+        )
+        assertNotNull(parsed)
+        assertEquals("랜드브리즈 프로 에어", parsed!!.first)
+        assertEquals("스노우피크", parsed.second)
+    }
 }
