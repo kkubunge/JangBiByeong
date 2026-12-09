@@ -270,7 +270,7 @@ class GearAnalyticsTest {
         assertEquals("2026-06-01", evt.date)
         assertEquals(1_150_000L, evt.costAmount)
         assertEquals("조이웍스 공식몰", evt.placeOrPartner)
-        assertEquals("알피니스트 2 울트라 (Alpinist 2 Ultra) 영입 (중고·거의새것)", evt.title)
+        assertEquals("알피니스트 2 울트라 (Alpinist 2 Ultra) 영입 (민트급 중고)", evt.title)
         assertEquals("풋프린트 포함", evt.description)
     }
 
