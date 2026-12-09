@@ -136,14 +136,22 @@ class GearRepository(private val appContext: Context) {
 
         updateAndPersist { cur ->
             val old = cur.gears.find { it.id == updated.id }
+            val nextUpdated = updated.copy(updatedAt = now)
             val nextGears = cur.gears.map {
-                if (it.id == updated.id) updated.copy(updatedAt = now) else it
+                if (it.id == updated.id) nextUpdated else it
             }
+            val nextEvents = syncEventsFromGearUpdate(
+                oldGear = old,
+                updatedGear = nextUpdated,
+                events = cur.events,
+                now = now,
+                idGenerator = { newId("evt") },
+            )
             if (old != null) {
                 removedPhotos = old.photoPaths.toSet() - updated.photoPaths.toSet()
-                stillReferenced = collectReferencedPhotos(nextGears, cur.events)
+                stillReferenced = collectReferencedPhotos(nextGears, nextEvents)
             }
-            cur.copy(gears = nextGears)
+            cur.copy(gears = nextGears, events = nextEvents)
         }
 
         removedPhotos.forEach { photo ->
@@ -278,36 +286,36 @@ class GearRepository(private val appContext: Context) {
             createdAt = if (event.createdAt > 0L) event.createdAt else now,
         )
         updateAndPersist { cur ->
+            val nextGears = syncGearsFromEventChange(
+                event = normalized,
+                gears = cur.gears,
+                now = now,
+            )
             cur.copy(
-                gears = cur.gears.map {
-                    if (it.id == normalized.gearId) {
-                        val nextStatus = when (normalized.type) {
-                            HistoryEventType.LOAN -> GearStatus.LOANED
-                            HistoryEventType.RETURN -> if (it.status == GearStatus.LOANED) GearStatus.ACTIVE else it.status
-                            else -> it.status
-                        }
-                        it.copy(status = nextStatus, updatedAt = now)
-                    } else {
-                        it
-                    }
-                },
+                gears = nextGears,
                 events = listOf(normalized) + cur.events,
             )
         }
     }
 
     suspend fun updateEvent(updated: GearHistoryEvent) {
+        val now = System.currentTimeMillis()
         var removedPhotos = emptySet<String>()
         var stillReferenced = emptySet<String>()
 
         updateAndPersist { cur ->
             val old = cur.events.find { it.id == updated.id }
             val nextEvents = cur.events.map { if (it.id == updated.id) updated else it }
+            val nextGears = syncGearsFromEventChange(
+                event = updated,
+                gears = cur.gears,
+                now = now,
+            )
             if (old != null) {
                 removedPhotos = old.photoPaths.toSet() - updated.photoPaths.toSet()
-                stillReferenced = collectReferencedPhotos(cur.gears, nextEvents)
+                stillReferenced = collectReferencedPhotos(nextGears, nextEvents)
             }
-            cur.copy(events = nextEvents)
+            cur.copy(gears = nextGears, events = nextEvents)
         }
 
         removedPhotos.forEach { photo ->
@@ -648,5 +656,174 @@ class GearRepository(private val appContext: Context) {
 
     private fun newId(prefix: String): String {
         return "${prefix}_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+    }
+
+    companion object {
+        /**
+         * 장비 정보 수정 시 해당 장비의 영입·구매(PURCHASE) 및 방출(SALE) 이력을 자동 동기화한다.
+         */
+        fun syncEventsFromGearUpdate(
+            oldGear: GearItem?,
+            updatedGear: GearItem,
+            events: List<GearHistoryEvent>,
+            now: Long = System.currentTimeMillis(),
+            idGenerator: () -> String = { "evt_${UUID.randomUUID().toString().replace("-", "").take(12)}" },
+        ): List<GearHistoryEvent> {
+            val nextEvents = events.toMutableList()
+
+            // 1. 영입·구매(PURCHASE) 이력 동기화
+            if (updatedGear.status != GearStatus.WISHLIST && updatedGear.purchaseDate.isNotBlank()) {
+                val purchaseIdx = nextEvents.indexOfFirst {
+                    it.gearId == updatedGear.id && it.type == HistoryEventType.PURCHASE
+                }
+                if (purchaseIdx >= 0) {
+                    val existing = nextEvents[purchaseIdx]
+                    val nextTitle = if (shouldSyncAutoPurchaseTitle(existing.title, oldGear)) {
+                        "${updatedGear.name} 영입 (${updatedGear.purchaseCondition.label})"
+                    } else {
+                        existing.title
+                    }
+                    val nextDescription = if (
+                        oldGear != null &&
+                        oldGear.purchaseStore.isNotBlank() &&
+                        existing.description.trim() == "구매처: ${oldGear.purchaseStore}"
+                    ) {
+                        if (updatedGear.purchaseStore.isNotBlank()) "구매처: ${updatedGear.purchaseStore}" else ""
+                    } else {
+                        existing.description
+                    }
+                    nextEvents[purchaseIdx] = existing.copy(
+                        date = updatedGear.purchaseDate,
+                        title = nextTitle,
+                        description = nextDescription,
+                        costAmount = updatedGear.purchasePrice,
+                        placeOrPartner = updatedGear.purchaseStore,
+                    )
+                } else if (oldGear?.status == GearStatus.WISHLIST) {
+                    // 위시리스트에서 보유 상태로 변경된 경우 영입 이력 자동 생성
+                    nextEvents.add(
+                        0,
+                        GearHistoryEvent(
+                            id = idGenerator(),
+                            gearId = updatedGear.id,
+                            type = HistoryEventType.PURCHASE,
+                            date = updatedGear.purchaseDate,
+                            title = "${updatedGear.name} 영입 (${updatedGear.purchaseCondition.label})",
+                            description = if (updatedGear.purchaseStore.isNotBlank()) "구매처: ${updatedGear.purchaseStore}" else "",
+                            costAmount = updatedGear.purchasePrice,
+                            placeOrPartner = updatedGear.purchaseStore,
+                            createdAt = now,
+                        ),
+                    )
+                }
+            }
+
+            // 2. 방출(SALE) 이력 동기화
+            if (updatedGear.status == GearStatus.SOLD && updatedGear.soldDate.isNotBlank()) {
+                val saleIdx = nextEvents.indexOfFirst {
+                    it.gearId == updatedGear.id && it.type == HistoryEventType.SALE
+                }
+                if (saleIdx >= 0) {
+                    val existing = nextEvents[saleIdx]
+                    val nextTitle = if (shouldSyncAutoSaleTitle(existing.title, oldGear)) {
+                        "${updatedGear.name} 방출 완료"
+                    } else {
+                        existing.title
+                    }
+                    val nextDescription = if (
+                        oldGear != null &&
+                        oldGear.soldStore.isNotBlank() &&
+                        existing.description.trim() == "거래처: ${oldGear.soldStore}"
+                    ) {
+                        if (updatedGear.soldStore.isNotBlank()) "거래처: ${updatedGear.soldStore}" else ""
+                    } else {
+                        existing.description
+                    }
+                    nextEvents[saleIdx] = existing.copy(
+                        date = updatedGear.soldDate,
+                        title = nextTitle,
+                        description = nextDescription,
+                        costAmount = updatedGear.soldPrice,
+                        placeOrPartner = updatedGear.soldStore,
+                    )
+                } else {
+                    nextEvents.add(
+                        0,
+                        GearHistoryEvent(
+                            id = idGenerator(),
+                            gearId = updatedGear.id,
+                            type = HistoryEventType.SALE,
+                            date = updatedGear.soldDate,
+                            title = "${updatedGear.name} 방출 완료",
+                            description = if (updatedGear.soldStore.isNotBlank()) "거래처: ${updatedGear.soldStore}" else "",
+                            costAmount = updatedGear.soldPrice,
+                            placeOrPartner = updatedGear.soldStore,
+                            createdAt = now + 1,
+                        ),
+                    )
+                }
+            }
+
+            return nextEvents
+        }
+
+        /**
+         * 타임라인 이력 추가/수정 시 장비 본체의 영입/방출/대여 정보를 자동 동기화한다.
+         */
+        fun syncGearsFromEventChange(
+            event: GearHistoryEvent,
+            gears: List<GearItem>,
+            now: Long = System.currentTimeMillis(),
+        ): List<GearItem> {
+            return gears.map { gear ->
+                if (gear.id != event.gearId) {
+                    gear
+                } else {
+                    when (event.type) {
+                        HistoryEventType.PURCHASE -> gear.copy(
+                            status = if (gear.status == GearStatus.WISHLIST) GearStatus.ACTIVE else gear.status,
+                            purchaseDate = event.date.ifBlank { gear.purchaseDate },
+                            purchasePrice = event.costAmount,
+                            purchaseStore = event.placeOrPartner,
+                            updatedAt = now,
+                        )
+                        HistoryEventType.SALE -> gear.copy(
+                            status = GearStatus.SOLD,
+                            soldDate = event.date.ifBlank { gear.soldDate },
+                            soldPrice = event.costAmount,
+                            soldStore = event.placeOrPartner,
+                            updatedAt = now,
+                        )
+                        HistoryEventType.LOAN -> gear.copy(
+                            status = GearStatus.LOANED,
+                            updatedAt = now,
+                        )
+                        HistoryEventType.RETURN -> gear.copy(
+                            status = if (gear.status == GearStatus.LOANED) GearStatus.ACTIVE else gear.status,
+                            updatedAt = now,
+                        )
+                        else -> gear.copy(updatedAt = now)
+                    }
+                }
+            }
+        }
+
+        private fun shouldSyncAutoPurchaseTitle(existingTitle: String, oldGear: GearItem?): Boolean {
+            val trimmed = existingTitle.trim()
+            if (trimmed.isBlank()) return true
+            if (oldGear == null) return false
+            val oldAuto = "${oldGear.name} 영입 (${oldGear.purchaseCondition.label})"
+            val oldWishlistAuto = "위시 달성! ${oldGear.name} 영입 (${oldGear.purchaseCondition.label})"
+            return trimmed == oldAuto ||
+                trimmed == oldWishlistAuto ||
+                (trimmed.contains("영입 (") && trimmed.endsWith(")"))
+        }
+
+        private fun shouldSyncAutoSaleTitle(existingTitle: String, oldGear: GearItem?): Boolean {
+            val trimmed = existingTitle.trim()
+            if (trimmed.isBlank()) return true
+            if (oldGear == null) return false
+            return trimmed == "${oldGear.name} 방출 완료" || trimmed.endsWith("방출 완료")
+        }
     }
 }

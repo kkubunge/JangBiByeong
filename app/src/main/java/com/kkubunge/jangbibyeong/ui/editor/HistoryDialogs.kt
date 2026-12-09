@@ -220,7 +220,8 @@ fun HistoryEventEditorDialog(
                     label = {
                         Text(
                             when {
-                                type == HistoryEventType.SALE -> "회수 금액 (원)"
+                                type == HistoryEventType.PURCHASE -> "구매 금액 (원, 장비 영입 가격과 연동)"
+                                type == HistoryEventType.SALE -> "회수 금액 (원, 장비 방출가와 연동)"
                                 type.isAdditionalExpense -> "소요 비용 (원, 총 투입비에 합산됨)"
                                 else -> "관련 금액 (원, 선택)"
                             },

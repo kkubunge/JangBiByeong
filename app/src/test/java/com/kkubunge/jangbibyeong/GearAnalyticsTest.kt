@@ -2,12 +2,14 @@ package com.kkubunge.jangbibyeong
 
 import com.kkubunge.jangbibyeong.ai.AiDebugLogger
 import com.kkubunge.jangbibyeong.ai.GearSpecSearchService
+import com.kkubunge.jangbibyeong.data.GearRepository
 import com.kkubunge.jangbibyeong.domain.GearAnalytics
 import com.kkubunge.jangbibyeong.model.GearHistoryEvent
 import com.kkubunge.jangbibyeong.model.GearItem
 import com.kkubunge.jangbibyeong.model.GearStatus
 import com.kkubunge.jangbibyeong.model.HistoryEventType
 import com.kkubunge.jangbibyeong.model.HobbyCategory
+import com.kkubunge.jangbibyeong.model.PurchaseCondition
 import com.kkubunge.jangbibyeong.update.AppUpdater
 import com.kkubunge.jangbibyeong.update.RemoteVersionInfo
 import org.junit.Assert.assertEquals
@@ -225,5 +227,100 @@ class GearAnalyticsTest {
         assertEquals("🇯🇵", GearSpecSearchService.extractCountryFlagEmoji("🇯🇵 일본"))
         assertEquals("🇸🇪", GearSpecSearchService.extractCountryFlagEmoji("🇸🇪 스웨덴"))
         assertEquals("🇰🇷", GearSpecSearchService.extractCountryFlagEmoji("대한민국"))
+    }
+
+    @Test
+    fun syncEventsFromGearUpdate_updatesPurchaseEventAndPreservesCustomMemo() {
+        val oldGear = GearItem(
+            id = "g1",
+            categoryId = "camping",
+            name = "알피니스트2 울트라",
+            status = GearStatus.ACTIVE,
+            purchaseCondition = PurchaseCondition.NEW,
+            purchaseDate = "2026-05-31",
+            purchasePrice = 1_104_000L,
+            purchaseStore = "조이웍스",
+        )
+        val updatedGear = oldGear.copy(
+            name = "알피니스트 2 울트라 (Alpinist 2 Ultra)",
+            purchaseDate = "2026-06-01",
+            purchasePrice = 1_150_000L,
+            purchaseStore = "조이웍스 공식몰",
+            purchaseCondition = PurchaseCondition.LIKE_NEW,
+        )
+        val purchaseEvent = GearHistoryEvent(
+            id = "e1",
+            gearId = "g1",
+            type = HistoryEventType.PURCHASE,
+            date = "2026-05-31",
+            title = "알피니스트2 울트라 영입 (신품 구매)",
+            description = "풋프린트 포함",
+            costAmount = 1_104_000L,
+            placeOrPartner = "조이웍스",
+        )
+
+        val synced = GearRepository.syncEventsFromGearUpdate(
+            oldGear = oldGear,
+            updatedGear = updatedGear,
+            events = listOf(purchaseEvent),
+        )
+
+        assertEquals(1, synced.size)
+        val evt = synced.first()
+        assertEquals("2026-06-01", evt.date)
+        assertEquals(1_150_000L, evt.costAmount)
+        assertEquals("조이웍스 공식몰", evt.placeOrPartner)
+        assertEquals("알피니스트 2 울트라 (Alpinist 2 Ultra) 영입 (중고·거의새것)", evt.title)
+        assertEquals("풋프린트 포함", evt.description)
+    }
+
+    @Test
+    fun syncGearsFromEventChange_updatesGearPurchaseAndSaleFields() {
+        val gear = GearItem(
+            id = "g1",
+            categoryId = "camping",
+            name = "알피니스트 2 울트라",
+            status = GearStatus.ACTIVE,
+            purchaseDate = "2026-05-31",
+            purchasePrice = 1_150_000L,
+            purchaseStore = "조이웍스",
+        )
+        val editedPurchaseEvent = GearHistoryEvent(
+            id = "e1",
+            gearId = "g1",
+            type = HistoryEventType.PURCHASE,
+            date = "2026-05-20",
+            title = "알피니스트 2 울트라 영입",
+            costAmount = 1_104_000L,
+            placeOrPartner = "조이웍스 세일",
+        )
+
+        val afterPurchaseEdit = GearRepository.syncGearsFromEventChange(
+            event = editedPurchaseEvent,
+            gears = listOf(gear),
+        ).first()
+
+        assertEquals("2026-05-20", afterPurchaseEdit.purchaseDate)
+        assertEquals(1_104_000L, afterPurchaseEdit.purchasePrice)
+        assertEquals("조이웍스 세일", afterPurchaseEdit.purchaseStore)
+
+        val saleEvent = GearHistoryEvent(
+            id = "e2",
+            gearId = "g1",
+            type = HistoryEventType.SALE,
+            date = "2026-12-09",
+            title = "방출 완료",
+            costAmount = 950_000L,
+            placeOrPartner = "당근마켓",
+        )
+        val afterSale = GearRepository.syncGearsFromEventChange(
+            event = saleEvent,
+            gears = listOf(afterPurchaseEdit),
+        ).first()
+
+        assertEquals(GearStatus.SOLD, afterSale.status)
+        assertEquals("2026-12-09", afterSale.soldDate)
+        assertEquals(950_000L, afterSale.soldPrice)
+        assertEquals("당근마켓", afterSale.soldStore)
     }
 }
