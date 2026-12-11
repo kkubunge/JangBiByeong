@@ -112,7 +112,17 @@ fun JangBiByeongApp(
     LaunchedEffect(incomingSharedBatch?.id) {
         val batch = incomingSharedBatch ?: return@LaunchedEffect
         onConsumeSharedPhotos()
-        if (batch.photoPaths.isEmpty()) return@LaunchedEffect
+        if (batch.photoPaths.isEmpty()) {
+            if (batch.failedCount > 0) {
+                snackbarHostState.showSnackbar("공유받은 사진을 불러오지 못했습니다. 다시 시도해 주세요.")
+            }
+            return@LaunchedEffect
+        }
+
+        // 기존에 열려 있던 에디터/모달이 공유 선택 다이얼로그를 가리지 않도록 정리
+        editingGear = null
+        showGlobalEventEditor = false
+        showNewGearEditor = false
 
         if (snapshot.gears.isEmpty()) {
             newGearInitialPhotos = batch.photoPaths

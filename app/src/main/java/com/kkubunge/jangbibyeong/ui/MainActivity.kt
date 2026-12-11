@@ -17,6 +17,7 @@ import kotlinx.coroutines.launch
 data class SharedPhotoBatch(
     val id: Long,
     val photoPaths: List<String>,
+    val failedCount: Int = 0,
 )
 
 class MainActivity : ComponentActivity() {
@@ -67,15 +68,20 @@ class MainActivity : ComponentActivity() {
 
         lifecycleScope.launch {
             val savedPaths = mutableListOf<String>()
+            var failedCount = 0
             for (uri in uris) {
-                PhotoStorage.importPhotoFromUri(applicationContext, uri)?.let { saved ->
+                val saved = PhotoStorage.importPhotoFromUri(this@MainActivity, uri)
+                if (saved != null) {
                     savedPaths += saved
+                } else {
+                    failedCount++
                 }
             }
-            if (savedPaths.isNotEmpty()) {
+            if (savedPaths.isNotEmpty() || failedCount > 0) {
                 _sharedPhotos.value = SharedPhotoBatch(
-                    id = System.currentTimeMillis(),
+                    id = System.nanoTime(),
                     photoPaths = savedPaths,
+                    failedCount = failedCount,
                 )
             }
         }

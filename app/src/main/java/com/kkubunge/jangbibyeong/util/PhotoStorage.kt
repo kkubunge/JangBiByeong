@@ -3,8 +3,10 @@ package com.kkubunge.jangbibyeong.util
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.net.Uri
+import android.os.Build
 import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -47,42 +49,84 @@ object PhotoStorage {
     }
 
     suspend fun importPhotoFromUri(context: Context, uri: Uri): String? = withContext(Dispatchers.IO) {
+        val tempFile = File(context.cacheDir, "import_${UUID.randomUUID().toString().replace("-", "").take(12)}.tmp")
         try {
+            // 공유 인텐트 URI는 1회성 파이프나 임시 권한인 경우가 많으므로 단 1회만 스트림을 열어 로컬 캐시로 복사한다.
+            val copied = context.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(tempFile).use { output ->
+                    input.copyTo(output)
+                }
+                true
+            } ?: false
+
+            if (!copied || !tempFile.exists() || tempFile.length() <= 0L) {
+                return@withContext null
+            }
+
+            var rawBitmap: Bitmap? = null
+            var alreadyOriented = false
+
             val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, boundsOpts)
+            BitmapFactory.decodeFile(tempFile.absolutePath, boundsOpts)
+            if (boundsOpts.outWidth > 0 && boundsOpts.outHeight > 0) {
+                var sampleSize = 1
+                while (
+                    boundsOpts.outWidth / sampleSize > MAX_SAVE_DIMENSION * 2 ||
+                    boundsOpts.outHeight / sampleSize > MAX_SAVE_DIMENSION * 2
+                ) {
+                    sampleSize *= 2
+                }
+                val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+                rawBitmap = BitmapFactory.decodeFile(tempFile.absolutePath, decodeOpts)
             }
-            if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) return@withContext null
 
-            var sampleSize = 1
-            while (
-                boundsOpts.outWidth / sampleSize > MAX_SAVE_DIMENSION * 2 ||
-                boundsOpts.outHeight / sampleSize > MAX_SAVE_DIMENSION * 2
-            ) {
-                sampleSize *= 2
+            // BitmapFactory가 실패한 경우(예: 일부 HEIC/HDR 포맷) API 28+ ImageDecoder로 폴백
+            if (rawBitmap == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                rawBitmap = runCatching {
+                    val source = ImageDecoder.createSource(tempFile)
+                    ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                        val maxSide = maxOf(info.size.width, info.size.height)
+                        if (maxSide > MAX_SAVE_DIMENSION) {
+                            val ratio = MAX_SAVE_DIMENSION.toFloat() / maxSide.toFloat()
+                            decoder.setTargetSize(
+                                (info.size.width * ratio).toInt().coerceAtLeast(1),
+                                (info.size.height * ratio).toInt().coerceAtLeast(1),
+                            )
+                        }
+                    }
+                }.getOrNull()
+                if (rawBitmap != null) {
+                    // ImageDecoder는 EXIF 회전을 자체 적용한다.
+                    alreadyOriented = true
+                }
             }
 
-            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-            val rawBitmap = context.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, decodeOpts)
-            } ?: return@withContext null
+            val bitmap = rawBitmap ?: return@withContext null
 
-            val rotationDegrees = context.contentResolver.openInputStream(uri)?.use { stream ->
-                readRotationDegrees(ExifInterface(stream))
-            } ?: 0
+            val rotationDegrees = if (alreadyOriented) {
+                0
+            } else {
+                // EXIF가 없거나 손상된 이미지(PNG, WEBP, 스크린샷 등)에서 실패하지 않도록 안전하게 처리
+                runCatching {
+                    readRotationDegrees(ExifInterface(tempFile.absolutePath))
+                }.getOrDefault(0)
+            }
 
-            val transformed = scaleAndRotate(rawBitmap, rotationDegrees, MAX_SAVE_DIMENSION)
+            val transformed = scaleAndRotate(bitmap, rotationDegrees, MAX_SAVE_DIMENSION)
             val fileName = "gear_${UUID.randomUUID().toString().replace("-", "").take(12)}.jpg"
             val destFile = resolvePhotoFile(context, fileName)
 
             FileOutputStream(destFile).use { out ->
                 transformed.compress(Bitmap.CompressFormat.JPEG, 85, out)
             }
-            if (transformed !== rawBitmap) rawBitmap.recycle()
+            if (transformed !== bitmap) bitmap.recycle()
             transformed.recycle()
             fileName
         } catch (_: Exception) {
             null
+        } finally {
+            runCatching { if (tempFile.exists()) tempFile.delete() }
         }
     }
 
