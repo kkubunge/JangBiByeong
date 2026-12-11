@@ -517,7 +517,7 @@ fun GearEditorDialog(
                                 nickname = nickname.trim(),
                                 status = status,
                                 purchaseCondition = condition,
-                                purchaseDate = purchaseDate.trim(),
+                                purchaseDate = DateMoneyUtils.normalizeStoredDate(purchaseDate),
                                 purchasePrice = purchasePriceText.filter { it.isDigit() }.toLongOrNull() ?: 0L,
                                 purchaseStore = purchaseStore.trim(),
                                 warrantyEndDate = warrantyEndDate.trim(),
@@ -1054,6 +1054,7 @@ fun GearEditorDialog(
                                 label = "영입일",
                                 value = purchaseDate,
                                 onValueChange = { purchaseDate = it },
+                                allowPartialOrUnknown = true,
                                 modifier = Modifier.weight(1f),
                             )
                             OutlinedTextField(

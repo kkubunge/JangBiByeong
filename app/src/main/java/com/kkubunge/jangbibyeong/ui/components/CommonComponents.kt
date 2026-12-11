@@ -21,13 +21,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -41,6 +46,7 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -201,6 +207,12 @@ fun StatusBadge(status: GearStatus) {
     }
 }
 
+private enum class DatePrecisionMode(val label: String) {
+    FULL("년·월·일"),
+    YEAR_MONTH("년·월만"),
+    UNKNOWN("모름"),
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DateInputField(
@@ -209,50 +221,240 @@ fun DateInputField(
     onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier,
     placeholder: String = "YYYY-MM-DD",
+    allowPartialOrUnknown: Boolean = false,
 ) {
     var showPicker by remember { mutableStateOf(false) }
 
+    val displayValue = if (allowPartialOrUnknown && DateMoneyUtils.isUnknownDate(value)) {
+        DateMoneyUtils.UNKNOWN_DATE_LABEL
+    } else {
+        value
+    }
+
     OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
+        value = displayValue,
+        onValueChange = { input ->
+            if (allowPartialOrUnknown) {
+                onValueChange(DateMoneyUtils.normalizeStoredDate(input))
+            } else {
+                onValueChange(input)
+            }
+        },
         label = { Text(label) },
-        placeholder = { Text(placeholder) },
+        placeholder = {
+            Text(if (allowPartialOrUnknown) "YYYY-MM-DD / YYYY-MM / 모름" else placeholder)
+        },
         singleLine = true,
         modifier = modifier,
         trailingIcon = {
             IconButton(onClick = { showPicker = true }) {
                 Icon(
                     imageVector = Icons.Default.CalendarMonth,
-                    contentDescription = "달력에서 선택",
+                    contentDescription = "날짜 선택",
                 )
             }
         },
     )
 
     if (showPicker) {
-        val initialMillis = DateMoneyUtils.parseEpochDay(value)?.let { it * 86_400_000L }
-        val pickerState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
-        DatePickerDialog(
-            onDismissRequest = { showPicker = false },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pickerState.selectedDateMillis?.let { millis ->
-                            onValueChange(DateMoneyUtils.epochMillisToDateString(millis))
+        if (!allowPartialOrUnknown) {
+            val initialMillis = DateMoneyUtils.parseEpochDay(value)?.let { it * 86_400_000L }
+            val pickerState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
+            DatePickerDialog(
+                onDismissRequest = { showPicker = false },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            pickerState.selectedDateMillis?.let { millis ->
+                                onValueChange(DateMoneyUtils.epochMillisToDateString(millis))
+                            }
+                            showPicker = false
+                        },
+                    ) {
+                        Text("선택")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showPicker = false }) {
+                        Text("취소")
+                    }
+                },
+            ) {
+                DatePicker(state = pickerState)
+            }
+        } else {
+            val initialMode = remember(value) {
+                when {
+                    DateMoneyUtils.isUnknownDate(value) -> DatePrecisionMode.UNKNOWN
+                    DateMoneyUtils.isYearMonthFormat(value) -> DatePrecisionMode.YEAR_MONTH
+                    else -> DatePrecisionMode.FULL
+                }
+            }
+            var mode by remember { mutableStateOf(initialMode) }
+
+            val defaultYm = remember(value) {
+                DateMoneyUtils.parseYearMonth(value) ?: DateMoneyUtils.currentYearMonth()
+            }
+            var selectedYear by remember { mutableIntStateOf(defaultYm.first) }
+            var selectedMonth by remember { mutableIntStateOf(defaultYm.second) }
+
+            val initialMillis = remember(value) {
+                DateMoneyUtils.parseEpochDay(value)?.let { it * 86_400_000L }
+            }
+            val pickerState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
+
+            if (mode == DatePrecisionMode.FULL) {
+                DatePickerDialog(
+                    onDismissRequest = { showPicker = false },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                pickerState.selectedDateMillis?.let { millis ->
+                                    onValueChange(DateMoneyUtils.epochMillisToDateString(millis))
+                                }
+                                showPicker = false
+                            },
+                        ) {
+                            Text("선택")
                         }
-                        showPicker = false
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showPicker = false }) {
+                            Text("취소")
+                        }
                     },
                 ) {
-                    Text("선택")
+                    Column {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            DatePrecisionMode.entries.forEach { m ->
+                                FilterChip(
+                                    selected = mode == m,
+                                    onClick = { mode = m },
+                                    label = { Text(m.label) },
+                                )
+                            }
+                        }
+                        DatePicker(state = pickerState)
+                    }
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { showPicker = false }) {
-                    Text("취소")
-                }
-            },
-        ) {
-            DatePicker(state = pickerState)
+            } else {
+                AlertDialog(
+                    onDismissRequest = { showPicker = false },
+                    title = { Text("$label 선택") },
+                    text = {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                DatePrecisionMode.entries.forEach { m ->
+                                    FilterChip(
+                                        selected = mode == m,
+                                        onClick = { mode = m },
+                                        label = { Text(m.label) },
+                                    )
+                                }
+                            }
+
+                            if (mode == DatePrecisionMode.YEAR_MONTH) {
+                                // 연도 선택 바
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    IconButton(
+                                        onClick = { selectedYear = (selectedYear - 1).coerceAtLeast(1970) },
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.ChevronLeft,
+                                            contentDescription = "이전 연도",
+                                        )
+                                    }
+                                    Text(
+                                        text = "${selectedYear}년 ${selectedMonth}월",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    IconButton(
+                                        onClick = { selectedYear = (selectedYear + 1).coerceAtMost(2100) },
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.ChevronRight,
+                                            contentDescription = "다음 연도",
+                                        )
+                                    }
+                                }
+
+                                // 1월 ~ 12월 4x3 그리드
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    for (rowIdx in 0 until 3) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            for (colIdx in 0 until 4) {
+                                                val month = rowIdx * 4 + colIdx + 1
+                                                val isSelected = month == selectedMonth
+                                                if (isSelected) {
+                                                    Button(
+                                                        onClick = { selectedMonth = month },
+                                                        modifier = Modifier.weight(1f),
+                                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 8.dp),
+                                                    ) {
+                                                        Text("${month}월")
+                                                    }
+                                                } else {
+                                                    FilledTonalButton(
+                                                        onClick = { selectedMonth = month },
+                                                        modifier = Modifier.weight(1f),
+                                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 8.dp),
+                                                    ) {
+                                                        Text("${month}월")
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                Text(
+                                    text = "정확한 구매 시기가 기억나지 않을 때 선택합니다.\n영입일이 '모름'으로 표시되며, 나중에 언제든 다시 수정할 수 있습니다.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                if (mode == DatePrecisionMode.YEAR_MONTH) {
+                                    onValueChange(DateMoneyUtils.formatYearMonth(selectedYear, selectedMonth))
+                                } else {
+                                    onValueChange("")
+                                }
+                                showPicker = false
+                            },
+                        ) {
+                            Text(if (mode == DatePrecisionMode.UNKNOWN) "모름으로 설정" else "선택")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showPicker = false }) {
+                            Text("취소")
+                        }
+                    },
+                )
+            }
         }
     }
 }

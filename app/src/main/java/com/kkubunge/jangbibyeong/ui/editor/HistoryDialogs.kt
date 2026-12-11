@@ -176,6 +176,7 @@ fun HistoryEventEditorDialog(
                     label = "날짜",
                     value = date,
                     onValueChange = { date = it },
+                    allowPartialOrUnknown = type == HistoryEventType.PURCHASE,
                     modifier = Modifier.fillMaxWidth(),
                 )
 
@@ -289,11 +290,16 @@ fun HistoryEventEditorDialog(
                 enabled = selectedGearId.isNotBlank(),
                 onClick = {
                     val resolvedTitle = title.trim().ifBlank { "${type.label} 기록" }
+                    val normalizedDate = if (type == HistoryEventType.PURCHASE) {
+                        DateMoneyUtils.normalizeStoredDate(date)
+                    } else {
+                        date.trim().ifBlank { DateMoneyUtils.todayString() }
+                    }
                     val event = GearHistoryEvent(
                         id = initialEvent?.id.orEmpty(),
                         gearId = selectedGearId,
                         type = type,
-                        date = date.trim().ifBlank { DateMoneyUtils.todayString() },
+                        date = normalizedDate,
                         title = resolvedTitle,
                         description = description.trim(),
                         costAmount = costText.filter(Char::isDigit).toLongOrNull() ?: 0L,
@@ -422,6 +428,7 @@ fun AcquireWishlistDialog(
                     label = "영입일",
                     value = date,
                     onValueChange = { date = it },
+                    allowPartialOrUnknown = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
@@ -445,7 +452,7 @@ fun AcquireWishlistDialog(
             Button(
                 onClick = {
                     onConfirm(
-                        date.trim().ifBlank { DateMoneyUtils.todayString() },
+                        DateMoneyUtils.normalizeStoredDate(date),
                         priceText.filter(Char::isDigit).toLongOrNull() ?: 0L,
                         store.trim(),
                         condition,

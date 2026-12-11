@@ -392,7 +392,7 @@ fun GearDetailOverlay(
                                         title = "보유 기간",
                                         value = metrics.holdingDays?.let { DateMoneyUtils.formatDurationLabel(it) } ?: "-",
                                         sub = metrics.costPerDay?.let { "일평균 ${DateMoneyUtils.formatWon(it)}" }
-                                            ?: gear.purchaseDate.ifBlank { "-" },
+                                            ?: DateMoneyUtils.formatDisplayDate(gear.purchaseDate, "영입일 모름"),
                                         modifier = Modifier.weight(1f),
                                     )
                                 }
@@ -446,6 +446,7 @@ fun GearDetailOverlay(
                 // 상세 스펙 & 기본 정보 카드 (깔끔한 2열 테이블)
                 if (
                     gear.specs.isNotEmpty() ||
+                    gear.status != GearStatus.WISHLIST ||
                     gear.purchaseDate.isNotBlank() ||
                     gear.purchaseStore.isNotBlank() ||
                     gear.serialNumber.isNotBlank() ||
@@ -453,7 +454,9 @@ fun GearDetailOverlay(
                 ) {
                     item {
                         val purchaseRows = buildList {
-                            if (gear.purchaseDate.isNotBlank()) add("영입일" to gear.purchaseDate)
+                            if (gear.status != GearStatus.WISHLIST || gear.purchaseDate.isNotBlank()) {
+                                add("영입일" to DateMoneyUtils.formatDisplayDate(gear.purchaseDate))
+                            }
                             if (gear.purchaseStore.isNotBlank()) add("구매처" to gear.purchaseStore)
                             if (gear.serialNumber.isNotBlank()) add("시리얼 번호" to gear.serialNumber)
                         }
@@ -575,7 +578,7 @@ fun GearDetailOverlay(
                                             fontWeight = FontWeight.Bold,
                                         )
                                         Text(
-                                            text = evt.date,
+                                            text = DateMoneyUtils.formatDisplayDate(evt.date, "날짜 모름"),
                                             style = MaterialTheme.typography.labelMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )

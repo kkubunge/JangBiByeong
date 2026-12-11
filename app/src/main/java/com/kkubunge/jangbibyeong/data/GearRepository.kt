@@ -87,12 +87,12 @@ class GearRepository(private val appContext: Context) {
         )
 
         val autoEvents = mutableListOf<GearHistoryEvent>()
-        if (autoCreatePurchaseLog && normalized.status != GearStatus.WISHLIST && normalized.purchaseDate.isNotBlank()) {
+        if (autoCreatePurchaseLog && normalized.status != GearStatus.WISHLIST) {
             autoEvents += GearHistoryEvent(
                 id = newId("evt"),
                 gearId = assignedId,
                 type = HistoryEventType.PURCHASE,
-                date = normalized.purchaseDate,
+                date = DateMoneyUtils.normalizeStoredDate(normalized.purchaseDate),
                 title = "${normalized.name} 영입 (${normalized.purchaseCondition.label})",
                 description = buildString {
                     if (normalized.purchaseStore.isNotBlank()) append("구매처: ${normalized.purchaseStore}")
@@ -672,7 +672,8 @@ class GearRepository(private val appContext: Context) {
             val nextEvents = events.toMutableList()
 
             // 1. 영입·구매(PURCHASE) 이력 동기화
-            if (updatedGear.status != GearStatus.WISHLIST && updatedGear.purchaseDate.isNotBlank()) {
+            if (updatedGear.status != GearStatus.WISHLIST) {
+                val normalizedPurchaseDate = DateMoneyUtils.normalizeStoredDate(updatedGear.purchaseDate)
                 val purchaseIdx = nextEvents.indexOfFirst {
                     it.gearId == updatedGear.id && it.type == HistoryEventType.PURCHASE
                 }
@@ -693,7 +694,7 @@ class GearRepository(private val appContext: Context) {
                         existing.description
                     }
                     nextEvents[purchaseIdx] = existing.copy(
-                        date = updatedGear.purchaseDate,
+                        date = normalizedPurchaseDate,
                         title = nextTitle,
                         description = nextDescription,
                         costAmount = updatedGear.purchasePrice,
@@ -707,7 +708,7 @@ class GearRepository(private val appContext: Context) {
                             id = idGenerator(),
                             gearId = updatedGear.id,
                             type = HistoryEventType.PURCHASE,
-                            date = updatedGear.purchaseDate,
+                            date = normalizedPurchaseDate,
                             title = "${updatedGear.name} 영입 (${updatedGear.purchaseCondition.label})",
                             description = if (updatedGear.purchaseStore.isNotBlank()) "구매처: ${updatedGear.purchaseStore}" else "",
                             costAmount = updatedGear.purchasePrice,
@@ -782,7 +783,7 @@ class GearRepository(private val appContext: Context) {
                     when (event.type) {
                         HistoryEventType.PURCHASE -> gear.copy(
                             status = if (gear.status == GearStatus.WISHLIST) GearStatus.ACTIVE else gear.status,
-                            purchaseDate = event.date.ifBlank { gear.purchaseDate },
+                            purchaseDate = DateMoneyUtils.normalizeStoredDate(event.date),
                             purchasePrice = event.costAmount,
                             purchaseStore = event.placeOrPartner,
                             updatedAt = now,

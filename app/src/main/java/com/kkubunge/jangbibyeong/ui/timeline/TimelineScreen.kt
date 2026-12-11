@@ -209,7 +209,7 @@ fun TimelineScreen(
                                 fontWeight = FontWeight.Bold,
                             )
                             Text(
-                                text = evt.date,
+                                text = DateMoneyUtils.formatDisplayDate(evt.date, "날짜 모름"),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

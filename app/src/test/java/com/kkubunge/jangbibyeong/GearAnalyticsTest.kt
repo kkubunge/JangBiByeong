@@ -12,9 +12,11 @@ import com.kkubunge.jangbibyeong.model.HobbyCategory
 import com.kkubunge.jangbibyeong.model.PurchaseCondition
 import com.kkubunge.jangbibyeong.update.AppUpdater
 import com.kkubunge.jangbibyeong.update.RemoteVersionInfo
+import com.kkubunge.jangbibyeong.util.DateMoneyUtils
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -322,5 +324,32 @@ class GearAnalyticsTest {
         assertEquals("2026-12-09", afterSale.soldDate)
         assertEquals(950_000L, afterSale.soldPrice)
         assertEquals("당근마켓", afterSale.soldStore)
+    }
+
+    @Test
+    fun dateMoneyUtils_supportsFullYearMonthAndUnknownPurchaseDates() {
+        // 년·월·일
+        assertNotNull(DateMoneyUtils.parseEpochDay("2026-05-31"))
+        assertFalse(DateMoneyUtils.isYearMonthFormat("2026-05-31"))
+        assertEquals("2026-05-31", DateMoneyUtils.formatDisplayDate("2026-05-31"))
+
+        // 년·월만 (해당 월 1일 기준으로 보유 기간 계산 가능)
+        assertTrue(DateMoneyUtils.isYearMonthFormat("2026-05"))
+        assertEquals(2026 to 5, DateMoneyUtils.parseYearMonth("2026-05"))
+        assertEquals("2026-05", DateMoneyUtils.formatYearMonth(2026, 5))
+        assertEquals(
+            DateMoneyUtils.parseEpochDay("2026-05-01"),
+            DateMoneyUtils.parseEpochDay("2026-05"),
+        )
+        assertEquals(31, DateMoneyUtils.daysBetweenInclusive("2026-05", "2026-05-31"))
+
+        // 모름
+        assertTrue(DateMoneyUtils.isUnknownDate(""))
+        assertTrue(DateMoneyUtils.isUnknownDate("모름"))
+        assertEquals("", DateMoneyUtils.normalizeStoredDate("모름"))
+        assertNull(DateMoneyUtils.parseEpochDay(""))
+        assertNull(DateMoneyUtils.parseEpochDay("모름"))
+        assertEquals("모름", DateMoneyUtils.formatDisplayDate(""))
+        assertEquals("날짜 모름", DateMoneyUtils.formatDisplayDate("", "날짜 모름"))
     }
 }

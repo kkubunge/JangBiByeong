@@ -10,10 +10,53 @@ import java.util.TimeZone
 object DateMoneyUtils {
     private val kstZone: TimeZone = TimeZone.getTimeZone("Asia/Seoul")
 
+    const val UNKNOWN_DATE_LABEL = "모름"
+
     fun todayString(): String {
         val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
         sdf.timeZone = kstZone
         return sdf.format(Date())
+    }
+
+    fun currentYearMonth(): Pair<Int, Int> {
+        val cal = Calendar.getInstance(kstZone)
+        return cal.get(Calendar.YEAR) to (cal.get(Calendar.MONTH) + 1)
+    }
+
+    fun isUnknownDate(dateStr: String): Boolean {
+        val trimmed = dateStr.trim()
+        return trimmed.isBlank() || trimmed == UNKNOWN_DATE_LABEL
+    }
+
+    fun normalizeStoredDate(dateStr: String): String {
+        val trimmed = dateStr.trim()
+        return if (trimmed == UNKNOWN_DATE_LABEL) "" else trimmed
+    }
+
+    fun isYearMonthFormat(dateStr: String): Boolean {
+        val trimmed = dateStr.trim()
+        if (trimmed.length != 7 || trimmed[4] != '-') return false
+        val y = trimmed.substring(0, 4).toIntOrNull() ?: return false
+        val m = trimmed.substring(5, 7).toIntOrNull() ?: return false
+        return y in 1900..2200 && m in 1..12
+    }
+
+    fun parseYearMonth(dateStr: String): Pair<Int, Int>? {
+        val trimmed = dateStr.trim()
+        if (trimmed.length < 7 || trimmed[4] != '-') return null
+        val y = trimmed.substring(0, 4).toIntOrNull() ?: return null
+        val m = trimmed.substring(5, 7).toIntOrNull() ?: return null
+        if (y !in 1900..2200 || m !in 1..12) return null
+        return y to m
+    }
+
+    fun formatYearMonth(year: Int, month: Int): String {
+        return String.format(Locale.US, "%04d-%02d", year.coerceIn(1900, 2200), month.coerceIn(1, 12))
+    }
+
+    fun formatDisplayDate(dateStr: String, unknownLabel: String = UNKNOWN_DATE_LABEL): String {
+        val normalized = normalizeStoredDate(dateStr)
+        return normalized.ifBlank { unknownLabel }
     }
 
     fun formatTimestamp(epochMillis: Long): String {
@@ -24,15 +67,26 @@ object DateMoneyUtils {
     }
 
     /**
-     * YYYY-MM-DD 형식 문자열을 율리우스 일수(Epoch Day)로 변환한다.
-     * 유효하지 않은 날짜면 null을 반환한다.
+     * YYYY-MM-DD 또는 YYYY-MM 형식 문자열을 율리우스 일수(Epoch Day)로 변환한다.
+     * YYYY-MM 형식은 해당 월의 1일(YYYY-MM-01)로 계산한다.
+     * 유효하지 않거나 '모름'(빈 문자열)이면 null을 반환한다.
      */
     fun parseEpochDay(dateStr: String): Long? {
-        val trimmed = dateStr.trim()
-        if (trimmed.length != 10 || trimmed[4] != '-' || trimmed[7] != '-') return null
-        val y = trimmed.substring(0, 4).toIntOrNull() ?: return null
-        val m = trimmed.substring(5, 7).toIntOrNull() ?: return null
-        val d = trimmed.substring(8, 10).toIntOrNull() ?: return null
+        val trimmed = normalizeStoredDate(dateStr)
+        val (y, m, d) = when {
+            trimmed.length == 10 && trimmed[4] == '-' && trimmed[7] == '-' -> {
+                val yy = trimmed.substring(0, 4).toIntOrNull() ?: return null
+                val mm = trimmed.substring(5, 7).toIntOrNull() ?: return null
+                val dd = trimmed.substring(8, 10).toIntOrNull() ?: return null
+                Triple(yy, mm, dd)
+            }
+            trimmed.length == 7 && trimmed[4] == '-' -> {
+                val yy = trimmed.substring(0, 4).toIntOrNull() ?: return null
+                val mm = trimmed.substring(5, 7).toIntOrNull() ?: return null
+                Triple(yy, mm, 1)
+            }
+            else -> return null
+        }
         if (y !in 1900..2200 || m !in 1..12 || d !in 1..31) return null
 
         val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
